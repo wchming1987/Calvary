@@ -16,3 +16,7 @@ Dockerfile
 .gitignore
 .env.example
 Makefile
+render.yaml
+docker-compose.yml
+deploy/
+.github/

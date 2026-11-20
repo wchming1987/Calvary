@@ -1,0 +1,54 @@
+# 拾音媒体提取器 · VPS 生产编排（腾讯云轻量香港）
+# 服务器上执行：bash deploy/deploy.sh
+# 架构：nginx 对外 80 端口（静态直出 + API 反代），app 仅监听内网，不暴露公网
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: calvary-app:latest
+    container_name: calvary-app
+    restart: always
+    env_file:
+      - ./deploy/.env.production
+    environment:
+      # 容器内固定端口；nginx 通过 compose 内网按服务名 app 访问
+      - PORT=8000
+      - TRUST_PROXY=true
+    expose:
+      - "8000"
+    networks:
+      - calvary-net
+    # 健康检查沿用 Dockerfile 内的 HEALTHCHECK（python urllib 探测 /api/health）
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: calvary-nginx
+    restart: always
+    depends_on:
+      app:
+        # 等 app 健康检查通过后再启动反代，避免上线瞬间 502
+        condition: service_healthy
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # 静态资源由 nginx 直接吐出，gunicorn 不承载静态流量
+      - ./static:/usr/share/nginx/html/static:ro
+    networks:
+      - calvary-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  calvary-net:
+    driver: bridge

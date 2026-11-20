@@ -1,4 +1,4 @@
-.PHONY: install run run-prod test docker-build docker-run clean
+.PHONY: install run run-prod test docker-build docker-run clean compose-validate vps-init vps-deploy
 
 PYTHON := .venv/bin/python
 PORT ?= 8000
@@ -24,6 +24,18 @@ docker-build:
 
 docker-run:
 	docker run --rm -p $(PORT):8000 --env-file .env media-harvest:local
+
+# 校验 compose 编排文件语法（无需启动容器）
+compose-validate:
+	docker compose config -q
+
+# VPS 新机初始化（安装 Docker，需 sudo）
+vps-init:
+	bash deploy/server-init.sh
+
+# VPS 一键部署（构建 + 启动 + 健康检查）
+vps-deploy:
+	bash deploy/deploy.sh
 
 clean:
 	rm -rf __pycache__ backend/__pycache__ backend/extractors/__pycache__ tests/__pycache__
