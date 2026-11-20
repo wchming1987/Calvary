@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.env
+*.log
+.DS_Store
+.trae-html-share-packages/
+.screenshots/

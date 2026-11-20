@@ -1,0 +1,253 @@
+/* 拾音 · 媒体提取器前端逻辑 */
+(function () {
+  "use strict";
+
+  const form = document.getElementById("extract-form");
+  const urlInput = document.getElementById("url-input");
+  const extractBtn = document.getElementById("extract-btn");
+  const resultEl = document.getElementById("empty-state").parentElement;
+  const modal = document.getElementById("player-modal");
+  const playerSlot = document.getElementById("player-slot");
+  const playerTitle = document.getElementById("player-title");
+  const playerArtist = document.getElementById("player-artist");
+
+  /* ---------- 工具 ---------- */
+
+  function escapeHtml(text) {
+    return String(text ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[ch]));
+  }
+
+  function downloadProxyUrl(item) {
+    const filename = `${item.title}.${item.format || "media"}`;
+    return `/api/download?url=${encodeURIComponent(item.download_url)}&filename=${encodeURIComponent(filename)}`;
+  }
+
+  /* ---------- 状态渲染 ---------- */
+
+  function renderSkeleton() {
+    resultEl.innerHTML = `
+      <div class="skeleton-card">
+        <div class="skeleton skeleton--cover"></div>
+        <div class="skeleton--lines">
+          <div class="skeleton skeleton--line"></div>
+          <div class="skeleton skeleton--line short"></div>
+        </div>
+      </div>`;
+  }
+
+  function renderError(message) {
+    resultEl.innerHTML = `
+      <div class="state state--error">
+        <p class="state__title">提取失败</p>
+        <p class="state__desc">${escapeHtml(message)}</p>
+      </div>`;
+  }
+
+  function renderEmpty() {
+    resultEl.innerHTML = `
+      <div class="state">
+        <svg class="state__illu" viewBox="0 0 120 90" width="120" height="90" aria-hidden="true">
+          <rect x="18" y="14" width="84" height="62" rx="10" fill="none" stroke="var(--line)" stroke-width="2"/>
+          <path d="M42 50l10-12 8 9 7-7 12 14" fill="none" stroke="var(--accent-soft)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="40" cy="34" r="4" fill="var(--accent)"/>
+        </svg>
+        <p class="state__title">还没有提取内容</p>
+        <p class="state__desc">粘贴一条聆听音乐的分享链接，文件元数据会展示在这里</p>
+      </div>`;
+  }
+
+  function typeBadge(item) {
+    return item.media_type === "video" ? "视频" : "音频";
+  }
+
+  function renderItems(data) {
+    if (!data.items || data.items.length === 0) {
+      renderError("没有在该链接中找到可下载的媒体文件");
+      return;
+    }
+
+    const cards = data.items.map((item, index) => {
+      const metaChips = [
+        item.format ? `<span class="meta-chip meta-chip--accent">${escapeHtml(item.format.toUpperCase())}</span>` : "",
+        item.size_text ? `<span class="meta-chip">${escapeHtml(item.size_text)}</span>` : "",
+        item.mime_type ? `<span class="meta-chip">${escapeHtml(item.mime_type)}</span>` : "",
+        item.extra && item.extra.play_count != null
+          ? `<span class="meta-chip">播放 ${item.extra.play_count.toLocaleString()}</span>`
+          : "",
+      ].join("");
+
+      const cover = item.cover
+        ? `<img class="media-card__cover" src="${escapeHtml(item.cover)}" alt="${escapeHtml(item.title)} 封面" loading="lazy">`
+        : `<div class="media-card__cover"></div>`;
+
+      const downloadDisabled = item.download_allowed ? "" : "disabled";
+      const downloadHint = item.download_allowed ? "" : "源站不允许下载";
+
+      return `
+        <article class="media-card">
+          <div class="media-card__cover-wrap">
+            ${cover}
+            <span class="media-card__type">${typeBadge(item)}</span>
+          </div>
+          <div class="media-card__main">
+            <h3 class="media-card__title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</h3>
+            <p class="media-card__artist">${escapeHtml(item.artist)}</p>
+            <div class="meta-row">${metaChips}</div>
+          </div>
+          <div class="media-card__actions">
+            <button class="btn btn--ghost" data-action="play" data-id="${escapeHtml(item.id)}">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+              播放
+            </button>
+            <button class="btn btn--ghost" data-action="download" data-id="${escapeHtml(item.id)}" ${downloadDisabled} title="${downloadHint}">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 2v8.2L4.6 6.8 3.5 7.9 8 12.4l4.5-4.5-1.1-1.1L9 10.2V2zM3 13.5h10v1.5H3z"/></svg>
+              下载
+            </button>
+          </div>
+        </article>`;
+    }).join("");
+
+    resultEl.innerHTML = `<div class="media-list">${cards}</div>`;
+
+    // 后处理：CSSOM 赋值与事件绑定（符合严格 CSP，不使用内联 style/事件属性）
+    resultEl.querySelectorAll(".media-card").forEach((card, index) => {
+      card.style.animationDelay = `${index * 70}ms`;
+    });
+    resultEl.querySelectorAll("img.media-card__cover").forEach((img) => {
+      img.addEventListener(
+        "error",
+        () => {
+          const fallback = document.createElement("div");
+          fallback.className = "media-card__cover";
+          img.replaceWith(fallback);
+        },
+        { once: true }
+      );
+    });
+  }
+
+  /* ---------- 提取请求 ---------- */
+
+  async function extract(url) {
+    extractBtn.disabled = true;
+    extractBtn.classList.add("is-loading");
+    renderSkeleton();
+
+    try {
+      const resp = await fetch(`/api/extract?url=${encodeURIComponent(url)}`);
+      const data = await resp.json();
+      if (!resp.ok || !data.success) {
+        renderError(data.error || "请求失败，请稍后重试");
+        return;
+      }
+      renderItems(data);
+      window.__lastItems = data.items;
+      // 服务端下载代理开关：关闭时改为浏览器直连源站，节省服务器流量
+      window.__downloadProxied = data.download_proxied !== false;
+    } catch (err) {
+      renderError(`网络异常：${err.message}`);
+    } finally {
+      extractBtn.disabled = false;
+      extractBtn.classList.remove("is-loading");
+    }
+  }
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const url = urlInput.value.trim();
+    if (url) extract(url);
+  });
+
+  document.querySelectorAll(".chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      urlInput.value = chip.dataset.example;
+      urlInput.focus();
+    });
+  });
+
+  /* ---------- 播放与下载（事件委托） ---------- */
+
+  resultEl.addEventListener("click", (event) => {
+    const btn = event.target.closest("button[data-action]");
+    if (!btn || btn.disabled) return;
+
+    const item = (window.__lastItems || []).find((it) => it.id === btn.dataset.id);
+    if (!item) return;
+
+    if (btn.dataset.action === "play") {
+      openPlayer(item);
+    } else if (btn.dataset.action === "download") {
+      handleDownload(item, btn);
+    }
+  });
+
+  async function handleDownload(item, btn) {
+    const originalHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = "下载中…";
+    try {
+      if (window.__downloadProxied) {
+        // 模式一：服务端流式代理，文件名由 Content-Disposition 保证
+        window.location.href = downloadProxyUrl(item);
+      } else {
+        // 模式二：直连源站拉取为 blob 再保存（源站 CORS 开放），服务器零流量
+        const resp = await fetch(item.download_url);
+        if (!resp.ok) throw new Error(`源站响应异常（HTTP ${resp.status}）`);
+        const blob = await resp.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = objectUrl;
+        anchor.download = `${item.title}.${item.format || "media"}`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(objectUrl);
+      }
+    } catch (err) {
+      window.alert(`下载失败：${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = originalHtml;
+    }
+  }
+
+  function openPlayer(item) {
+    playerTitle.textContent = item.title;
+    playerArtist.textContent = item.artist;
+
+    if (item.media_type === "video") {
+      playerSlot.innerHTML = `
+        <video src="${escapeHtml(item.download_url)}" poster="${escapeHtml(item.cover || "")}"
+               controls autoplay playsinline></video>`;
+    } else {
+      playerSlot.innerHTML = `
+        <div class="modal__player-audio">
+          ${item.cover ? `<img src="${escapeHtml(item.cover)}" alt="">` : ""}
+        </div>
+        <audio class="modal__audio" src="${escapeHtml(item.download_url)}" controls autoplay></audio>`;
+      const audio = playerSlot.querySelector("audio");
+      const wrap = playerSlot.querySelector(".modal__player-audio");
+      audio.addEventListener("pause", () => wrap.classList.add("is-paused"));
+      audio.addEventListener("play", () => wrap.classList.remove("is-paused"));
+    }
+
+    modal.hidden = false;
+    modal.querySelector(".modal__close").focus();
+  }
+
+  function closePlayer() {
+    modal.hidden = true;
+    playerSlot.innerHTML = ""; // 停止播放并释放资源
+    extractBtn.focus();
+  }
+
+  modal.addEventListener("click", (event) => {
+    if (event.target.closest("[data-close]")) closePlayer();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !modal.hidden) closePlayer();
+  });
+})();
