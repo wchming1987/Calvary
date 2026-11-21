@@ -1,4 +1,4 @@
-.PHONY: install run run-prod test docker-build docker-run clean compose-validate vps-init vps-deploy
+.PHONY: install run run-prod test docker-build docker-run clean compose-validate vps-init vps-deploy fly-deploy
 
 PYTHON := .venv/bin/python
 PORT ?= 8000
@@ -36,6 +36,10 @@ vps-init:
 # VPS 一键部署（构建 + 启动 + 健康检查）
 vps-deploy:
 	bash deploy/deploy.sh
+
+# Fly.io 一键部署（需先 fly auth login 且账号已绑卡；--ha=false 单机器保 $5 豁免）
+fly-deploy:
+	bash deploy/fly/deploy.sh
 
 clean:
 	rm -rf __pycache__ backend/__pycache__ backend/extractors/__pycache__ tests/__pycache__

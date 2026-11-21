@@ -1,0 +1,49 @@
+# Calvary · Fly.io 部署清单（fly.toml，Fly Machines v2 配置格式）
+# 文档：https://fly.io/docs/reference/configuration/
+# 省钱纪律（确保月账单 < $5 触发 Free Waiver 实付 $0）：
+#   1. 仅 1 台 shared-cpu-1x/256MB 机器（deploy 时必须带 --ha=false，禁止默认双机 HA）
+#   2. 不挂持久化卷、不申请专用 IPv4（共享 IPv4/IPv6 免费，fly.dev 子域名 HTTPS 免费）
+#   3. 开启 auto-stop，空闲停机只收 rootfs 费（约 $0.03/月），请求到达自动唤醒
+app = "calvary"
+primary_region = "nrt"
+
+[build]
+  # 复用仓库根目录现有 Dockerfile，由 Fly 远程 Builder 免费构建，不依赖本地 Docker 或 GHCR
+  dockerfile = "Dockerfile"
+
+[env]
+  # 端口契约：Fly 边缘代理 → internal_port 8000 → gunicorn 监听 8000
+  PORT = "8000"
+  # 下载走浏览器直连源站，Fly 几乎不产生出站流量（亚太 $0.04/GB）
+  DOWNLOAD_PROXY_ENABLED = "false"
+  # 经过 Fly 边缘代理，信任代理才能取真实客户端 IP 做限流
+  TRUST_PROXY = "true"
+  # 256MB 小内存机器使用单 worker 防 OOM；个人低频场景 4 线程足够
+  GUNICORN_WORKERS = "1"
+  GUNICORN_THREADS = "4"
+
+[vm]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # 空闲自动停机、来请求自动启动；min_machines_running=0 即缩容到零
+  # 如需 7×24 热常驻（接受约 $2.8/月计算费），把 min_machines_running 改为 1
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 20
+    hard_limit = 40
+
+  # 健康探针复用应用既有 /api/health，与 Dockerfile HEALTHCHECK 同一契约
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/api/health"
