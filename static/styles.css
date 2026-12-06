@@ -510,5 +510,12 @@ body {
 .loud-slider label { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.85rem; margin-bottom: 8px; }
 .loud-slider input[type="range"] { width: 100%; accent-color: var(--accent); }
 .loud-warn { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--danger-bg); color: var(--danger); font-size: 0.85rem; }
-.loud-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.loud-actions { display: flex; gap: 10px; justify-content: flex-end; align-items: center; }
 .loud-actions .btn { min-width: 104px; }
+.loud-body[hidden] { display: none; }
+
+@media (max-width: 640px) {
+  .loud-readout { grid-template-columns: 1fr 1fr; }
+  .loud-actions { flex-wrap: wrap; }
+  .loud-actions .btn { flex: 1; min-width: 0; }
+}
