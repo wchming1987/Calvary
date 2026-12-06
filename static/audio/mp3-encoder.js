@@ -1,8 +1,12 @@
 /* MP3 编码：按需动态注入自托管 lamejs（全局闭包），Float32 PCM → MP3 Blob */
 
+/* lamejs 脚本加载超时（毫秒）：网络挂起时避免 encodeMp3 永久 await、UI 卡在「编码中」 */
+const LOAD_TIMEOUT_MS = 30000;
+
 let loadPromise = null;
 
-/* 动态加载同源 lamejs，缓存 Promise 防重复注入；成功后 window.lamejs.Mp3Encoder 可用 */
+/* 动态加载同源 lamejs，缓存 Promise 防重复注入；成功后 window.lamejs.Mp3Encoder 可用。
+   失败（onerror / onload 缺全局 / 超时）会清空 loadPromise，下次调用可重新注入，无需刷新整页 */
 export function loadLamejs() {
   if (window.lamejs && typeof window.lamejs.Mp3Encoder === "function") {
     return Promise.resolve(window.lamejs);
@@ -12,14 +16,28 @@ export function loadLamejs() {
       const script = document.createElement("script");
       script.src = "/static/vendor/lamejs.js";
       script.async = true;
+
+      // 超时兜底：脚本既不 onload 也不 onerror 时，释放缓存并 reject，允许后续重试
+      const timer = setTimeout(() => {
+        loadPromise = null;
+        reject(new Error("lamejs 加载超时"));
+      }, LOAD_TIMEOUT_MS);
+
       script.onload = () => {
+        clearTimeout(timer);
         if (window.lamejs && typeof window.lamejs.Mp3Encoder === "function") {
+          // 成功路径保留 loadPromise 缓存，避免重复注入
           resolve(window.lamejs);
         } else {
+          loadPromise = null;
           reject(new Error("lamejs 已加载但未找到 Mp3Encoder"));
         }
       };
-      script.onerror = () => reject(new Error("lamejs 脚本加载失败（/static/vendor/lamejs.js）"));
+      script.onerror = () => {
+        clearTimeout(timer);
+        loadPromise = null;
+        reject(new Error("lamejs 脚本加载失败（/static/vendor/lamejs.js）"));
+      };
       document.head.appendChild(script);
     });
   }
