@@ -275,6 +275,7 @@
   const loudSliderWrap = document.getElementById("loud-slider-wrap");
 
   let loudCtx = null;       // { item, processing, encoder, buffer, analysis, mode, plan, previewHandle }
+  let loudReqSeq = 0;       // 打开请求代际计数：关闭或再次打开时自增，使在飞的旧异步链 token 失效
 
   function fmtDb(v) {
     return Number.isFinite(v) ? `${v.toFixed(1)} dB` : "—";
@@ -284,9 +285,22 @@
     return `${String(title).replace(/[\\/:*?"<>|]/g, "_")}_loud.mp3`;
   }
 
+  function resetSegmentToManual() {
+    loudModal.querySelectorAll(".loud-seg__btn").forEach((b) => {
+      b.classList.remove("is-active");
+      b.setAttribute("aria-pressed", "false");
+    });
+    const manualBtn = loudModal.querySelector('.loud-seg__btn[data-mode="manual"]');
+    manualBtn.classList.add("is-active");
+    manualBtn.setAttribute("aria-pressed", "true");
+  }
+
   async function openLoudness(item, triggerBtn) {
+    const token = ++loudReqSeq;
     triggerBtn.disabled = true;
     loudModal.hidden = false;
+    /* 【焦点管理】弹窗刚显示即把焦点移入，加载态/失败态焦点也在弹窗内，且无需在 await 后对隐藏元素聚焦 */
+    loudModal.querySelector(".modal__close").focus();
     loudBody.hidden = true;
     loudStatus.hidden = false;
     loudStatus.textContent = "正在加载音频…";
@@ -296,7 +310,9 @@
         import("/static/audio/audio-processing.js"),
         import("/static/audio/mp3-encoder.js"),
       ]);
+      if (token !== loudReqSeq) return; // 已被关闭或被更新的打开请求取代，放弃本链（finally 仍恢复本链按钮）
       const buffer = await processing.fetchAndDecode(item.download_url);
+      if (token !== loudReqSeq) return;
       const analysis = processing.analyzeBuffer(buffer);
       loudCtx = { item, processing, encoder, buffer, analysis, mode: "manual", plan: null, previewHandle: null };
       loudOrig.textContent = `${analysis.estLufs.toFixed(1)} LUFS*`;
@@ -306,10 +322,10 @@
       loudGain.value = "0";
       loudGainVal.textContent = "0 dB";
       loudWarn.hidden = true;
+      resetSegmentToManual(); // 重开时把分段按钮复位为手动，与新建 loudCtx 的 manual 模式及滑杆显示一致
       refreshPlan();
-      /* 【增强点 A：打开后把焦点移入弹窗，与 openPlayer 聚焦关闭钮的既有模式一致】 */
-      loudModal.querySelector(".modal__close").focus();
     } catch (err) {
+      if (token !== loudReqSeq) return; // 过期链的失败不覆盖当前弹窗状态
       loudStatus.textContent = `音频处理初始化失败：${err.message}`;
     } finally {
       triggerBtn.disabled = false;
@@ -373,19 +389,22 @@
   });
 
   loudExportBtn.addEventListener("click", async () => {
-    if (!loudCtx) return;
-    if (loudCtx.buffer.duration > 900 && !window.confirm("该音频较长，浏览器编码可能占用较多内存与时间，确定继续吗？")) return;
+    // 入口固化局部上下文：encodeMp3 的 await 期间即使弹窗被关闭、loudCtx 被置 null，
+    // 本回调仍持有有效引用，不会抛 TypeError，且 ObjectURL 能正常 revoke
+    const ctx = loudCtx;
+    if (!ctx) return;
+    if (ctx.buffer.duration > 900 && !window.confirm("该音频较长，浏览器编码可能占用较多内存与时间，确定继续吗？")) return;
     const label = loudExportBtn.querySelector(".btn__label");
     loudExportBtn.disabled = true;
     label.textContent = "编码中…";
     try {
       stopPreview();
-      const processed = loudCtx.processing.processBuffer(loudCtx.buffer, loudCtx.plan.gainLinear);
-      const blob = await loudCtx.encoder.encodeMp3(processed);
+      const processed = ctx.processing.processBuffer(ctx.buffer, ctx.plan.gainLinear);
+      const blob = await ctx.encoder.encodeMp3(processed);
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = objectUrl;
-      anchor.download = safeLoudName(loudCtx.item.title);
+      anchor.download = safeLoudName(ctx.item.title);
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -399,6 +418,7 @@
   });
 
   function closeLoudness() {
+    loudReqSeq += 1; // 先使在飞的加载旧链 token 失效，避免其回来后写隐藏弹窗或覆盖 loudCtx
     stopPreview();
     loudModal.hidden = true;
     loudCtx = null;
