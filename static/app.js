@@ -101,6 +101,11 @@
               <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
               播放
             </button>
+            ${item.media_type === "video" ? "" : `
+            <button class="btn btn--ghost" data-action="loudness" data-id="${escapeHtml(item.id)}">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7 2v8.2L4.6 7.8 3.5 8.9 8 13.4l4.5-4.5-1.1-1.1L9 10.2V2zM3 14.5h10V16H3z"/></svg>
+              调响度
+            </button>`}
             <button class="btn btn--ghost" data-action="download" data-id="${escapeHtml(item.id)}" ${downloadDisabled} title="${downloadHint}">
               <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 2v8.2L4.6 6.8 3.5 7.9 8 12.4l4.5-4.5-1.1-1.1L9 10.2V2zM3 13.5h10v1.5H3z"/></svg>
               下载
@@ -180,6 +185,8 @@
       openPlayer(item);
     } else if (btn.dataset.action === "download") {
       handleDownload(item, btn);
+    } else if (btn.dataset.action === "loudness") {
+      openLoudness(item, btn);
     }
   });
 
@@ -249,5 +256,160 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !modal.hidden) closePlayer();
+  });
+
+  /* ---------- 响度调节（按需加载音频模块） ---------- */
+
+  const loudModal = document.getElementById("loudness-modal");
+  const loudStatus = document.getElementById("loud-status");
+  const loudBody = document.getElementById("loud-body");
+  const loudArtist = document.getElementById("loud-artist");
+  const loudOrig = document.getElementById("loud-orig");
+  const loudPeak = document.getElementById("loud-peak");
+  const loudTarget = document.getElementById("loud-target");
+  const loudGain = document.getElementById("loud-gain");
+  const loudGainVal = document.getElementById("loud-gain-val");
+  const loudWarn = document.getElementById("loud-warn");
+  const loudPreviewBtn = document.getElementById("loud-preview");
+  const loudExportBtn = document.getElementById("loud-export");
+  const loudSliderWrap = document.getElementById("loud-slider-wrap");
+
+  let loudCtx = null;       // { item, processing, encoder, buffer, analysis, mode, plan, previewHandle }
+
+  function fmtDb(v) {
+    return Number.isFinite(v) ? `${v.toFixed(1)} dB` : "—";
+  }
+
+  function safeLoudName(title) {
+    return `${String(title).replace(/[\\/:*?"<>|]/g, "_")}_loud.mp3`;
+  }
+
+  async function openLoudness(item, triggerBtn) {
+    triggerBtn.disabled = true;
+    loudModal.hidden = false;
+    loudBody.hidden = true;
+    loudStatus.hidden = false;
+    loudStatus.textContent = "正在加载音频…";
+    loudArtist.textContent = item.artist || "";
+    try {
+      const [processing, encoder] = await Promise.all([
+        import("/static/audio/audio-processing.js"),
+        import("/static/audio/mp3-encoder.js"),
+      ]);
+      const buffer = await processing.fetchAndDecode(item.download_url);
+      const analysis = processing.analyzeBuffer(buffer);
+      loudCtx = { item, processing, encoder, buffer, analysis, mode: "manual", plan: null, previewHandle: null };
+      loudOrig.textContent = `${analysis.estLufs.toFixed(1)} LUFS*`;
+      loudPeak.textContent = fmtDb(analysis.peakDbfs);
+      loudStatus.hidden = true;
+      loudBody.hidden = false;
+      loudGain.value = "0";
+      loudGainVal.textContent = "0 dB";
+      loudWarn.hidden = true;
+      refreshPlan();
+      /* 【增强点 A：打开后把焦点移入弹窗，与 openPlayer 聚焦关闭钮的既有模式一致】 */
+      loudModal.querySelector(".modal__close").focus();
+    } catch (err) {
+      loudStatus.textContent = `音频处理初始化失败：${err.message}`;
+    } finally {
+      triggerBtn.disabled = false;
+    }
+  }
+
+  function refreshPlan() {
+    if (!loudCtx) return;
+    const { processing, analysis, mode } = loudCtx;
+    if (mode === "auto") {
+      loudCtx.plan = processing.planAuto(analysis);
+      loudSliderWrap.hidden = true;
+      loudTarget.textContent = `目标 -14 / 增益 ${loudCtx.plan.gainDb.toFixed(1)} dB`;
+    } else {
+      loudCtx.plan = processing.planManual(analysis, Number(loudGain.value));
+      loudSliderWrap.hidden = false;
+      loudGainVal.textContent = `${Number(loudGain.value).toFixed(1)} dB`;
+      loudTarget.textContent = `增益 ${loudCtx.plan.gainDb.toFixed(1)} dB`;
+    }
+    if (loudCtx.plan.clamped) {
+      loudWarn.hidden = false;
+      loudWarn.textContent = "已触发防爆音限制：增益被钳制在峰值 0.99 以内，未完全达到目标响度。";
+    } else {
+      loudWarn.hidden = true;
+    }
+  }
+
+  loudModal.querySelectorAll(".loud-seg__btn").forEach((segBtn) => {
+    segBtn.addEventListener("click", () => {
+      loudModal.querySelectorAll(".loud-seg__btn").forEach((b) => {
+        b.classList.remove("is-active");
+        /* 【增强点 B：同步 aria-pressed，保证屏幕阅读器选中态与视觉 is-active 一致】 */
+        b.setAttribute("aria-pressed", "false");
+      });
+      segBtn.classList.add("is-active");
+      segBtn.setAttribute("aria-pressed", "true");
+      loudCtx.mode = segBtn.dataset.mode;
+      stopPreview();
+      refreshPlan();
+    });
+  });
+
+  loudGain.addEventListener("input", () => {
+    stopPreview();
+    refreshPlan();
+  });
+
+  function stopPreview() {
+    if (loudCtx && loudCtx.previewHandle) {
+      loudCtx.previewHandle.stop();
+      loudCtx.previewHandle = null;
+      loudPreviewBtn.textContent = "试听";
+    }
+  }
+
+  loudPreviewBtn.addEventListener("click", () => {
+    if (!loudCtx) return;
+    if (loudCtx.previewHandle) { stopPreview(); return; }
+    loudCtx.previewHandle = loudCtx.processing.previewWithGain(loudCtx.buffer, loudCtx.plan.gainLinear);
+    loudPreviewBtn.textContent = "停止试听";
+  });
+
+  loudExportBtn.addEventListener("click", async () => {
+    if (!loudCtx) return;
+    if (loudCtx.buffer.duration > 900 && !window.confirm("该音频较长，浏览器编码可能占用较多内存与时间，确定继续吗？")) return;
+    const label = loudExportBtn.querySelector(".btn__label");
+    loudExportBtn.disabled = true;
+    label.textContent = "编码中…";
+    try {
+      stopPreview();
+      const processed = loudCtx.processing.processBuffer(loudCtx.buffer, loudCtx.plan.gainLinear);
+      const blob = await loudCtx.encoder.encodeMp3(processed);
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = safeLoudName(loudCtx.item.title);
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch (err) {
+      window.alert(`导出失败：${err.message}`);
+    } finally {
+      loudExportBtn.disabled = false;
+      label.textContent = "导出 MP3";
+    }
+  });
+
+  function closeLoudness() {
+    stopPreview();
+    loudModal.hidden = true;
+    loudCtx = null;
+    extractBtn.focus();
+  }
+
+  loudModal.addEventListener("click", (event) => {
+    if (event.target.closest("[data-loud-close]")) closeLoudness();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !loudModal.hidden) closeLoudness();
   });
 })();
