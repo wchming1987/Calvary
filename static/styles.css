@@ -492,3 +492,23 @@ body {
   .media-card__actions { width: 100%; }
   .media-card__actions .btn { flex: 1; }
 }
+
+/* ---------- 响度调节弹窗 ---------- */
+.modal__dialog--loud { max-width: 460px; width: calc(100vw - 40px); }
+.loud-status { color: var(--muted); font-size: 0.92rem; padding: 8px 0; }
+.loud-body { display: grid; gap: 16px; margin-top: 4px; }
+.loud-seg { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 4px; gap: 4px; }
+.loud-seg__btn {
+  flex: 1; padding: 8px 0; border: none; border-radius: 7px;
+  background: transparent; color: var(--muted); cursor: pointer; font: inherit;
+}
+.loud-seg__btn.is-active { background: var(--surface); color: var(--accent); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.loud-readout { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.loud-readout__item { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 4px; }
+.loud-readout__item span { color: var(--muted); font-size: 0.75rem; }
+.loud-readout__item strong { color: var(--text); font-size: 0.95rem; font-weight: 600; }
+.loud-slider label { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.85rem; margin-bottom: 8px; }
+.loud-slider input[type="range"] { width: 100%; accent-color: var(--accent); }
+.loud-warn { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--danger-bg); color: var(--danger); font-size: 0.85rem; }
+.loud-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.loud-actions .btn { min-width: 104px; }
