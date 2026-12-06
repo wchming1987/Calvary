@@ -12,3 +12,6 @@ deploy/.env.production
 .screenshots/
 # 本机运维工具（含本机绝对路径与 launchd 配置，不随应用仓库分发）
 local-tools/
+
+# LUFS 标定临时样本（不入库）
+.calib-tmp/

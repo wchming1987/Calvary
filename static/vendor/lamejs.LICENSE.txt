@@ -1,3 +1,8 @@
+# Vendored dependency: lamejs 1.2.1
+# Package: https://www.npmjs.com/package/lamejs （取自 lamejs@1.2.1 的 lame.min.js，自托管于本仓库 static/vendor/）
+# Underlying encoder: LAME (https://lame.sourceforge.net), license LGPL-2.1
+# 本文件保留上游 npm 包随附的许可声明原文；完整性指纹见文末 SHA-256。
+
 Can I use LAME in my commercial program?  
 
 Yes, you can, under the restrictions of the LGPL.  The easiest

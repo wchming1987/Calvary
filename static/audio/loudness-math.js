@@ -1,7 +1,7 @@
 /* 响度数学纯函数层：零 DOM、零 Web Audio 依赖，可在 Node 直接测试 */
 
 export const TARGET_LUFS = -14;            // 自动模式目标（LUFS 近似）
-export const CALIB_OFFSET = 0;             // 初始 0，Task 8 标定后单点替换
+export const CALIB_OFFSET = -0.74;         // 2026-12-06 基于 6 个 ffmpeg 合成信号标定（RMS→BS.1770 近似偏移），真实音乐可重测；详见 docs/development.md
 export const PEAK_LIMIT = 0.99;            // 削顶保护线性上限（约 -0.09 dBFS）
 export const MANUAL_GAIN_MIN_DB = -12;
 export const MANUAL_GAIN_MAX_DB = 12;
