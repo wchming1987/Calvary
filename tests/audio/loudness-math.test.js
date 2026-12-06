@@ -42,8 +42,8 @@ test("downmixToMono 单通道原样返回，多通道等权平均", () => {
 
 test("estimateLufs = RMS dBFS + 校准常量（引用常量，标定改值不破坏测试）", () => {
   assert.equal(estimateLufs(1), linearToDb(1) + CALIB_OFFSET);
-  // 独立锚点：当前 CALIB_OFFSET 为 0，RMS=1（0 dBFS）时 LUFS 估计应为 0
-  assert.equal(estimateLufs(1), 0);
+  // 差分锚点（对标定免疫）：RMS 扩大 10 倍对应 +20 dB，独立验证 20·log10 系数；CALIB_OFFSET 在差值中抵消
+  assert.equal(estimateLufs(10) - estimateLufs(1), 20);
   assert.equal(TARGET_LUFS, -14);
 });
 
