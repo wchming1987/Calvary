@@ -32,6 +32,12 @@ export function computePeak(channelData) {
   return peak;
 }
 
+/**
+ * 多通道降混为单声道。
+ * 契约：单通道（numberOfChannels === 1）直接返回 getChannelData(0) 的原数组引用；
+ * 多通道返回新建的 Float32Array，各通道等权平均。
+ * 假设各通道等长（AudioBuffer 不变量），以首通道长度为准。
+ */
 export function downmixToMono(audioBuffer) {
   const channels = audioBuffer.numberOfChannels;
   const first = audioBuffer.getChannelData(0);
@@ -48,6 +54,10 @@ export function estimateLufs(rmsLinear) {
   return linearToDb(rmsLinear) + CALIB_OFFSET;
 }
 
+/**
+ * 仅做线性逐样本缩放，不做限幅；输出幅度可能超过 ±1。
+ * 调用方须先用 clampGainForPeak 按峰值钳制增益，避免削顶。
+ */
 export function applyGain(channelData, gainLinear) {
   const out = new Float32Array(channelData.length);
   for (let i = 0; i < channelData.length; i++) out[i] = channelData[i] * gainLinear;
