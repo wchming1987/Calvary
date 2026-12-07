@@ -28,7 +28,8 @@ fi
 
 echo "==> 1/3 确保应用 ${APP_NAME} 存在（已存在则复用，不重复创建）"
 if ! fly apps create "${APP_NAME}" --org personal 2>/tmp/fly-create.err; then
-  if grep -qi "already exists\|name is not available" /tmp/fly-create.err; then
+  # flyctl 不同版本对「应用名已被占用」的措辞：already exists / name is not available / Name has already been taken
+  if grep -qi "already exists\|already been taken\|name is not available" /tmp/fly-create.err; then
     echo "应用 ${APP_NAME} 已存在，继续部署流程"
   else
     cat /tmp/fly-create.err >&2
