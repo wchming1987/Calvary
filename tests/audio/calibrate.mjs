@@ -9,6 +9,20 @@
 import { spawnSync } from "node:child_process";
 import { computeRms, linearToDb } from "../../static/audio/loudness-math.js";
 
+// 从 ffmpeg stderr 中取最后一个「花括号配平」的 JSON 对象；
+// ffmpeg 9 在 loudnorm JSON 之后还会追加 muxer 汇总行，需剥离尾部非 JSON 文本
+function extractLastJsonObject(text) {
+  const start = text.lastIndexOf("{");
+  if (start < 0) throw new Error("ffmpeg 输出中未找到 loudnorm JSON");
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) return text.slice(start, i + 1);
+  }
+  throw new Error("loudnorm JSON 花括号未闭合，无法解析");
+}
+
 function referenceLufs(file) {
   // loudnorm 分析结果以 JSON 打印到 stderr，stdout 为 null 输出
   const r = spawnSync(
@@ -16,12 +30,15 @@ function referenceLufs(file) {
     ["-i", file, "-af", "loudnorm=I=-14:print_format=json", "-f", "null", "-"],
     { encoding: "utf8", maxBuffer: 1 << 30 }
   );
+  // r.error 覆盖 ffmpeg 不存在（ENOENT）等进程无法启动的情况，此时 status 为 null
+  if (r.error) throw new Error(`无法调用 ffmpeg（${r.error.message}），请确认已安装并在 PATH 中`);
   if (r.status !== 0) throw new Error(r.stderr || `ffmpeg 分析失败：${file}`);
-  // ffmpeg 9.0.2 在 loudnorm JSON 之后仍会向 stderr 追加 muxer 汇总行，
-  // 故截取最后一个 "{" 到与之配对的第一个 "}"，避免尾部非 JSON 文本使 JSON.parse 失败
-  const start = r.stderr.lastIndexOf("{");
-  const jsonText = r.stderr.slice(start, r.stderr.indexOf("}", start) + 1);
-  return Number(JSON.parse(jsonText).input_i);
+  const inputI = Number(JSON.parse(extractLastJsonObject(r.stderr)).input_i);
+  // 静音等素材 loudnorm 会返回 input_i=-inf，会污染均值，须显式拦截
+  if (!Number.isFinite(inputI)) {
+    throw new Error(`${file} 的参照响度非有限值（input_i=-inf，多为静音素材），不能用于标定`);
+  }
+  return inputI;
 }
 
 function projectRmsDbfs(file) {
@@ -31,6 +48,7 @@ function projectRmsDbfs(file) {
     ["-i", file, "-ac", "1", "-ar", "44100", "-f", "f32le", "-"],
     { maxBuffer: 1 << 30 }
   );
+  if (r.error) throw new Error(`无法调用 ffmpeg（${r.error.message}），请确认已安装并在 PATH 中`);
   if (r.status !== 0) throw new Error(`ffmpeg 解码失败：${file}`);
   const bytes = r.stdout.byteOffset % 4 === 0 ? r.stdout : Buffer.from(r.stdout);
   const pcm = new Float32Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.length / 4));
