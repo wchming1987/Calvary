@@ -3,7 +3,7 @@
   "use strict";
 
   // 静态资源缓存版本号：发布改动静态文件时 bump，并与 index.html 中 styles.css/app.js 的 ?v= 保持一致
-  const ASSET_VERSION = "20261207-1";
+  const ASSET_VERSION = "20261207-2";
 
   const form = document.getElementById("extract-form");
   const urlInput = document.getElementById("url-input");

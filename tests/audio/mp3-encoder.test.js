@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { floatTo16 } from "../../static/audio/mp3-encoder.js";
+import { floatTo16, encodeMp3 } from "../../static/audio/mp3-encoder.js";
 
 test("floatTo16 静音 0 映射为 0", () => {
   const out = floatTo16(new Float32Array([0]));
@@ -32,4 +32,36 @@ test("floatTo16 返回 Int16Array 且长度与输入一致", () => {
   const out = floatTo16(input);
   assert.ok(out instanceof Int16Array);
   assert.equal(out.length, input.length);
+});
+
+test("floatTo16 NaN 显式归零（静音），不产生非整数脏值", () => {
+  const out = floatTo16(new Float32Array([NaN, 0.5]));
+  assert.equal(out[0], 0);
+  assert.equal(out[1], 16383); // 相邻正常值不受影响
+});
+
+// 以下校验均在 loadLamejs() 之前抛出，node 环境无浏览器全局也能稳定复现
+test("encodeMp3 拦截超过双声道（含非整数/零声道），不进入 lamejs 加载", async () => {
+  for (const channels of [0, 3, 1.5]) {
+    await assert.rejects(
+      () => encodeMp3({ numberOfChannels: channels, sampleRate: 44100 }),
+      /仅支持单声道或立体声音频/
+    );
+  }
+});
+
+test("encodeMp3 拦截非法采样率", async () => {
+  for (const sampleRate of [0, -44100, 44100.5, NaN]) {
+    await assert.rejects(
+      () => encodeMp3({ numberOfChannels: 1, sampleRate }),
+      /无效的采样率/
+    );
+  }
+});
+
+test("encodeMp3 拦截非法比特率", async () => {
+  const buffer = { numberOfChannels: 1, sampleRate: 44100 };
+  for (const kbps of [0, -128, 128.5, NaN]) {
+    await assert.rejects(() => encodeMp3(buffer, kbps), /无效的 MP3 比特率/);
+  }
 });
