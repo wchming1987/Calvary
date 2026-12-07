@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { analyzeBuffer, planManual, planAuto } from "../../static/audio/audio-processing.js";
+import {
+  analyzeBuffer, fetchAndDecode, planManual, planAuto, previewWithGain,
+} from "../../static/audio/audio-processing.js";
 import { CALIB_OFFSET } from "../../static/audio/loudness-math.js";
 
 function fakeBuffer(channels) {
@@ -84,4 +86,138 @@ test("planAuto 全静音输入（非有限 wantedDb）回退 0dB，增益 1 不�
   assert.equal(plan.gainLinear, 1);
   assert.equal(plan.gainDb, 0);
   assert.equal(plan.clamped, false);
+});
+
+/* ---------- AudioContext 生命周期（resume 守卫 / onended / abort） ---------- */
+
+class FakeAudioContext {
+  constructor(initialState) {
+    this.state = initialState;
+    this.resumeCalls = 0;
+    this.destination = {};
+    this.lastSource = null;
+    this.decoded = null;
+  }
+  resume() {
+    this.resumeCalls += 1;
+    this.state = "running";
+    return Promise.resolve();
+  }
+  createBuffer(numberOfChannels, length) {
+    const channels = Array.from({ length: numberOfChannels }, () => new Float32Array(length));
+    return {
+      numberOfChannels,
+      length,
+      sampleRate: 44100,
+      getChannelData: (i) => channels[i],
+      copyToChannel: (data, i) => channels[i].set(data),
+    };
+  }
+  decodeAudioData() {
+    return Promise.resolve(this.decoded);
+  }
+  createGain() {
+    return { gain: { value: 0 }, connect() {} };
+  }
+  createBufferSource() {
+    const source = {
+      buffer: null,
+      onended: null,
+      connect() {},
+      start() {},
+      stop() { if (this.onended) this.onended(); },
+    };
+    this.lastSource = source;
+    return source;
+  }
+}
+
+// 模块内 sharedCtx 是单例，本文件内复用同一个 fake 上下文
+let fakeCtx;
+function ensureFakeCtx(initialState = "running") {
+  if (!fakeCtx) {
+    fakeCtx = new FakeAudioContext(initialState);
+    globalThis.window = { AudioContext: function () { return fakeCtx; } };
+  }
+  return fakeCtx;
+}
+
+test("previewWithGain 在 suspended 上下文先 resume，running 后不重复 resume", async () => {
+  const ctx = ensureFakeCtx("suspended");
+  ctx.state = "suspended";
+  ctx.resumeCalls = 0;
+  const buf = fakeBuffer([new Float32Array([0.1, 0.2])]);
+
+  await previewWithGain(buf, 1);
+  assert.equal(ctx.resumeCalls, 1);
+  assert.equal(ctx.state, "running");
+
+  // 第二次已是 running：ensureRunningContext 不应再调用 resume
+  await previewWithGain(buf, 1);
+  assert.equal(ctx.resumeCalls, 1);
+});
+
+test("previewWithGain 挂载 onended 回调，handle.stop() 触发且重复 stop 不抛错", async () => {
+  const ctx = ensureFakeCtx();
+  let endedCount = 0;
+  const handle = await previewWithGain(
+    fakeBuffer([new Float32Array(4)]),
+    1,
+    () => { endedCount += 1; }
+  );
+  assert.equal(typeof ctx.lastSource.onended, "function");
+  handle.stop();
+  assert.equal(endedCount, 1);
+  assert.doesNotThrow(() => handle.stop()); // 已停止后再 stop 被 try/catch 吞掉，不向上抛
+});
+
+test("fetchAndDecode 透传 signal，成功响应后走 decodeAudioData", async () => {
+  const ctx = ensureFakeCtx();
+  const decoded = fakeBuffer([new Float32Array([0.3])]);
+  ctx.decoded = decoded;
+  const fetchCalls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    fetchCalls.push({ url, signal: init && init.signal });
+    return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+  };
+  try {
+    const controller = new AbortController();
+    const result = await fetchAndDecode("https://example.test/a.mp3", { signal: controller.signal });
+    assert.equal(result, decoded);
+    assert.equal(fetchCalls[0].url, "https://example.test/a.mp3");
+    assert.equal(fetchCalls[0].signal, controller.signal);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("fetchAndDecode 在 signal 已 abort 时抛 AbortError 且不进入解码", async () => {
+  const ctx = ensureFakeCtx();
+  let decodeCalls = 0;
+  const originalDecode = ctx.decodeAudioData.bind(ctx);
+  ctx.decodeAudioData = (...args) => {
+    decodeCalls += 1;
+    return originalDecode(...args);
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (init && init.signal && init.signal.aborted) {
+      const err = new Error("The operation was aborted");
+      err.name = "AbortError";
+      throw err;
+    }
+    return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+  };
+  try {
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(
+      () => fetchAndDecode("https://example.test/a.mp3", { signal: controller.signal }),
+      (err) => err.name === "AbortError"
+    );
+    assert.equal(decodeCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

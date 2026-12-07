@@ -276,6 +276,7 @@
 
   let loudCtx = null;       // { item, processing, encoder, buffer, analysis, mode, plan, previewHandle }
   let loudReqSeq = 0;       // 打开请求代际计数：关闭或再次打开时自增，使在飞的旧异步链 token 失效
+  let loudAbort = null;     // 当前响度会话的 fetch 控制器；关闭/被新会话取代时 abort 在飞请求
 
   function fmtDb(v) {
     return Number.isFinite(v) ? `${v.toFixed(1)} dB` : "—";
@@ -297,6 +298,10 @@
 
   async function openLoudness(item, triggerBtn) {
     const token = ++loudReqSeq;
+    // 新会话取代旧会话：取消上一会话仍在飞的网络请求，避免慢速响应回来后占用带宽/干扰状态
+    if (loudAbort) loudAbort.abort();
+    loudAbort = new AbortController();
+    const signal = loudAbort.signal;
     triggerBtn.disabled = true;
     loudModal.hidden = false;
     /* 【焦点管理】弹窗刚显示即把焦点移入，加载态/失败态焦点也在弹窗内，且无需在 await 后对隐藏元素聚焦 */
@@ -311,7 +316,7 @@
         import("/static/audio/mp3-encoder.js"),
       ]);
       if (token !== loudReqSeq) return; // 已被关闭或被更新的打开请求取代，放弃本链（finally 仍恢复本链按钮）
-      const buffer = await processing.fetchAndDecode(item.download_url);
+      const buffer = await processing.fetchAndDecode(item.download_url, { signal });
       if (token !== loudReqSeq) return;
       const analysis = processing.analyzeBuffer(buffer);
       loudCtx = { item, processing, encoder, buffer, analysis, mode: "manual", plan: null, previewHandle: null };
@@ -325,7 +330,8 @@
       resetSegmentToManual(); // 重开时把分段按钮复位为手动，与新建 loudCtx 的 manual 模式及滑杆显示一致
       refreshPlan();
     } catch (err) {
-      if (token !== loudReqSeq) return; // 过期链的失败不覆盖当前弹窗状态
+      // 过期链或被主动 abort 的请求静默放弃，不覆盖当前弹窗状态
+      if (token !== loudReqSeq || err.name === "AbortError") return;
       loudStatus.textContent = `音频处理初始化失败：${err.message}`;
     } finally {
       triggerBtn.disabled = false;
@@ -381,11 +387,32 @@
     }
   }
 
-  loudPreviewBtn.addEventListener("click", () => {
+  loudPreviewBtn.addEventListener("click", async () => {
     if (!loudCtx) return;
     if (loudCtx.previewHandle) { stopPreview(); return; }
-    loudCtx.previewHandle = loudCtx.processing.previewWithGain(loudCtx.buffer, loudCtx.plan.gainLinear);
-    loudPreviewBtn.textContent = "停止试听";
+    const token = loudReqSeq;
+    try {
+      const handle = await loudCtx.processing.previewWithGain(
+        loudCtx.buffer,
+        loudCtx.plan.gainLinear,
+        // 自然播完与手动 stop() 都会触发 onended：仅当它仍是当前 handle 时才复位，避免过期回调改写状态
+        () => {
+          if (loudCtx && loudCtx.previewHandle === handle) {
+            loudCtx.previewHandle = null;
+            loudPreviewBtn.textContent = "试听";
+          }
+        }
+      );
+      // resume/启动的 await 期间弹窗可能被关闭或会话被取代：立即停掉无人接管的播放源并放弃登记
+      if (token !== loudReqSeq || !loudCtx || loudCtx.previewHandle) {
+        handle.stop();
+        return;
+      }
+      loudCtx.previewHandle = handle;
+      loudPreviewBtn.textContent = "停止试听";
+    } catch (err) {
+      if (token === loudReqSeq) window.alert(`试听启动失败：${err.message}`);
+    }
   });
 
   loudExportBtn.addEventListener("click", async () => {
@@ -419,6 +446,10 @@
 
   function closeLoudness() {
     loudReqSeq += 1; // 先使在飞的加载旧链 token 失效，避免其回来后写隐藏弹窗或覆盖 loudCtx
+    if (loudAbort) {
+      loudAbort.abort(); // 取消仍在飞的解码请求，释放网络
+      loudAbort = null;
+    }
     stopPreview();
     loudModal.hidden = true;
     loudCtx = null;

@@ -14,11 +14,22 @@ function audioContext() {
   return sharedCtx;
 }
 
-export async function fetchAndDecode(url) {
-  const resp = await fetch(url);
+// Safari/iOS 新建的 AudioContext 在用户手势兑现前常处于 suspended，
+// 解码与播放前主动 resume；已是 running 或环境无 resume 方法时直接返回，避免无谓的 Promise
+async function ensureRunningContext() {
+  const ctx = audioContext();
+  if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+    await ctx.resume();
+  }
+  return ctx;
+}
+
+export async function fetchAndDecode(url, { signal } = {}) {
+  const resp = await fetch(url, { signal });
   if (!resp.ok) throw new Error(`源站响应异常（HTTP ${resp.status}）`);
   const arrayBuffer = await resp.arrayBuffer();
-  return audioContext().decodeAudioData(arrayBuffer);
+  const ctx = await ensureRunningContext();
+  return ctx.decodeAudioData(arrayBuffer);
 }
 
 export function analyzeBuffer(audioBuffer) {
@@ -68,10 +79,12 @@ export function processBuffer(audioBuffer, gainLinear) {
   return out;
 }
 
-export function previewWithGain(audioBuffer, gainLinear) {
-  const ctx = audioContext();
+// onEnded 在自然播放结束与手动 stop() 时都会触发，调用方需做幂等判断
+export async function previewWithGain(audioBuffer, gainLinear, onEnded) {
+  const ctx = await ensureRunningContext();
   const source = ctx.createBufferSource();
   source.buffer = audioBuffer;
+  if (typeof onEnded === "function") source.onended = onEnded;
   const gainNode = ctx.createGain();
   gainNode.gain.value = gainLinear;
   source.connect(gainNode);
