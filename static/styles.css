@@ -116,10 +116,22 @@ body {
 
 .extract-form input::placeholder { color: var(--faint); }
 
-.extract-form input:focus {
+.extract-form input:focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(232, 163, 61, 0.16);
+}
+
+/* ===== 键盘焦点可见性（a11y）=====
+   仅键盘 Tab/方向键聚焦时呈现统一品牌焦点环，鼠标点击不显示以免视觉噪音；
+   文本输入框沿用上方专属柔光环（已抑制 outline），其余交互元素走此统一环。 */
+.btn:focus-visible,
+.chip:focus-visible,
+.modal__close:focus-visible,
+.loud-seg__btn:focus-visible,
+.loud-slider input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 
 /* ===== 按钮 ===== */

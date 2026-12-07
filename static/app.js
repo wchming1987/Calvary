@@ -2,6 +2,9 @@
 (function () {
   "use strict";
 
+  // 静态资源缓存版本号：发布改动静态文件时 bump，并与 index.html 中 styles.css/app.js 的 ?v= 保持一致
+  const ASSET_VERSION = "20261207-1";
+
   const form = document.getElementById("extract-form");
   const urlInput = document.getElementById("url-input");
   const extractBtn = document.getElementById("extract-btn");
@@ -312,8 +315,8 @@
     loudArtist.textContent = item.artist || "";
     try {
       const [processing, encoder] = await Promise.all([
-        import("/static/audio/audio-processing.js"),
-        import("/static/audio/mp3-encoder.js"),
+        import(`/static/audio/audio-processing.js?v=${ASSET_VERSION}`),
+        import(`/static/audio/mp3-encoder.js?v=${ASSET_VERSION}`),
       ]);
       if (token !== loudReqSeq) return; // 已被关闭或被更新的打开请求取代，放弃本链（finally 仍恢复本链按钮）
       const buffer = await processing.fetchAndDecode(item.download_url, { signal });
