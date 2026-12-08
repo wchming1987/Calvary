@@ -266,7 +266,8 @@ test("buildLimiterEnvelope 硬保证：限幅后逐样本峰值不超过 ceiling
   const peaks = new Float32Array(sr).fill(2.0);
   const env = buildLimiterEnvelope(peaks, { sampleRate: sr });
   for (let i = 0; i < peaks.length; i++) {
-    assert.ok(env[i] * peaks[i] <= PEAK_LIMIT + 1e-9, `样本 ${i} 越界`);
+    // Float32 存储量化带来 ≤~7e-8 残差，沿用本文件 1e-6 容差；0.99+1e-6 仍远低于满刻度 1.0，绝不削顶
+    assert.ok(env[i] * peaks[i] <= PEAK_LIMIT + 1e-6, `样本 ${i} 越界`);
     assert.ok(env[i] <= 1 + 1e-12); // 增益只降不升
   }
 });
@@ -285,7 +286,7 @@ test("buildLimiterEnvelope 支持自定义 ceiling 且末尾窗口收缩不越�
   peaks[299] = 1.5;
   const env = buildLimiterEnvelope(peaks, { sampleRate: sr, ceiling: 0.9 });
   for (let i = 0; i < peaks.length; i++) {
-    assert.ok(env[i] * peaks[i] <= 0.9 + 1e-9);
+    assert.ok(env[i] * peaks[i] <= 0.9 + 1e-6); // Float32 量化容差
   }
 });
 
@@ -448,7 +449,7 @@ test("processBuffer 两段式限幅：返回 {buffer, maxReductionDb} 且峰值�
   assert.equal(buffer.sampleRate, 44100);
   let peak = 0;
   for (const v of buffer.getChannelData(0)) peak = Math.max(peak, Math.abs(v));
-  assert.ok(peak <= PEAK_LIMIT + 1e-9);
+  assert.ok(peak <= PEAK_LIMIT + 1e-6); // Float32 输出量化容差，仍远低于满刻度 1.0 不削顶
   assert.ok(maxReductionDb > 0); // 确实触发了限幅
 });
 
@@ -473,7 +474,7 @@ test("processBuffer 立体声共用一条包络，左右施加相同增益（保
   for (let i = 0; i < l.length; i++) {
     // 反相但等幅：比值恒为 -1，证明两通道乘的是同一个 envelope[i]
     assert.ok(Math.abs(l[i] / r[i] + 1) < 1e-6);
-    assert.ok(Math.abs(l[i]) <= PEAK_LIMIT + 1e-9);
+    assert.ok(Math.abs(l[i]) <= PEAK_LIMIT + 1e-6);
   }
 });
 
