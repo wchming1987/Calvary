@@ -3,7 +3,7 @@
   "use strict";
 
   // 静态资源缓存版本号：发布改动静态文件时 bump，并与 index.html 中 styles.css/app.js 的 ?v= 保持一致
-  const ASSET_VERSION = "20261207-2";
+  const ASSET_VERSION = "20261208-1";
 
   const form = document.getElementById("extract-form");
   const urlInput = document.getElementById("url-input");
@@ -189,7 +189,7 @@
     } else if (btn.dataset.action === "download") {
       handleDownload(item, btn);
     } else if (btn.dataset.action === "loudness") {
-      openLoudness(item, btn);
+      openLoudnessFromItem(item, btn);
     }
   });
 
@@ -276,10 +276,13 @@
   const loudPreviewBtn = document.getElementById("loud-preview");
   const loudExportBtn = document.getElementById("loud-export");
   const loudSliderWrap = document.getElementById("loud-slider-wrap");
+  const uploadBtn = document.getElementById("upload-audio-btn");
+  const fileInput = document.getElementById("audio-file-input");
 
   let loudCtx = null;       // { item, processing, encoder, buffer, analysis, mode, plan, previewHandle }
   let loudReqSeq = 0;       // 打开请求代际计数：关闭或再次打开时自增，使在飞的旧异步链 token 失效
   let loudAbort = null;     // 当前响度会话的 fetch 控制器；关闭/被新会话取代时 abort 在飞请求
+  let loudTriggerBtn = null; // 记录本次打开弹窗的来源按钮，关闭时归还焦点
 
   function fmtDb(v) {
     return Number.isFinite(v) ? `${v.toFixed(1)} dB` : "—";
@@ -299,43 +302,77 @@
     manualBtn.setAttribute("aria-pressed", "true");
   }
 
-  async function openLoudness(item, triggerBtn) {
-    const token = ++loudReqSeq;
-    // 新会话取代旧会话：取消上一会话仍在飞的网络请求，避免慢速响应回来后占用带宽/干扰状态
-    if (loudAbort) loudAbort.abort();
-    loudAbort = new AbortController();
-    const signal = loudAbort.signal;
+  // 弹窗加载态的统一样板：记录来源按钮、禁用、显示弹窗并移入焦点
+  function showLoudLoading(triggerBtn, statusText) {
+    loudTriggerBtn = triggerBtn;
     triggerBtn.disabled = true;
     loudModal.hidden = false;
-    /* 【焦点管理】弹窗刚显示即把焦点移入，加载态/失败态焦点也在弹窗内，且无需在 await 后对隐藏元素聚焦 */
     loudModal.querySelector(".modal__close").focus();
     loudBody.hidden = true;
     loudStatus.hidden = false;
-    loudStatus.textContent = "正在加载音频…";
+    loudStatus.textContent = statusText;
+  }
+
+  // 两个音频模块始终成对按需加载，抽成单点避免两条入口重复模板串
+  function loadAudioModules() {
+    return Promise.all([
+      import(`/static/audio/audio-processing.js?v=${ASSET_VERSION}`),
+      import(`/static/audio/mp3-encoder.js?v=${ASSET_VERSION}`),
+    ]);
+  }
+
+  // 共享渲染内核：两条入口解码成功后的唯一收口，token 过期则放弃
+  function mountLoudness({ item, buffer, processing, encoder, token }) {
+    if (token !== loudReqSeq) return;
+    const analysis = processing.analyzeBuffer(buffer);
+    loudCtx = { item, processing, encoder, buffer, analysis, mode: "manual", plan: null, previewHandle: null };
+    loudArtist.textContent = item.artist || "";
+    loudOrig.textContent = `${analysis.estLufs.toFixed(1)} LUFS*`;
+    loudPeak.textContent = fmtDb(analysis.peakDbfs);
+    loudStatus.hidden = true;
+    loudBody.hidden = false;
+    loudGain.value = "0";
+    loudGainVal.textContent = "0 dB";
+    loudWarn.hidden = true;
+    resetSegmentToManual();
+    refreshPlan();
+  }
+
+  // 链接条目入口：保留 abort/signal 与网络解码
+  async function openLoudnessFromItem(item, triggerBtn) {
+    const token = ++loudReqSeq;
+    if (loudAbort) loudAbort.abort();
+    loudAbort = new AbortController();
+    const signal = loudAbort.signal;
+    showLoudLoading(triggerBtn, "正在加载音频…");
     loudArtist.textContent = item.artist || "";
     try {
-      const [processing, encoder] = await Promise.all([
-        import(`/static/audio/audio-processing.js?v=${ASSET_VERSION}`),
-        import(`/static/audio/mp3-encoder.js?v=${ASSET_VERSION}`),
-      ]);
-      if (token !== loudReqSeq) return; // 已被关闭或被更新的打开请求取代，放弃本链（finally 仍恢复本链按钮）
-      const buffer = await processing.fetchAndDecode(item.download_url, { signal });
+      const [processing, encoder] = await loadAudioModules();
       if (token !== loudReqSeq) return;
-      const analysis = processing.analyzeBuffer(buffer);
-      loudCtx = { item, processing, encoder, buffer, analysis, mode: "manual", plan: null, previewHandle: null };
-      loudOrig.textContent = `${analysis.estLufs.toFixed(1)} LUFS*`;
-      loudPeak.textContent = fmtDb(analysis.peakDbfs);
-      loudStatus.hidden = true;
-      loudBody.hidden = false;
-      loudGain.value = "0";
-      loudGainVal.textContent = "0 dB";
-      loudWarn.hidden = true;
-      resetSegmentToManual(); // 重开时把分段按钮复位为手动，与新建 loudCtx 的 manual 模式及滑杆显示一致
-      refreshPlan();
+      const buffer = await processing.fetchAndDecode(item.download_url, { signal });
+      mountLoudness({ item, buffer, processing, encoder, token });
     } catch (err) {
-      // 过期链或被主动 abort 的请求静默放弃，不覆盖当前弹窗状态
       if (token !== loudReqSeq || err.name === "AbortError") return;
       loudStatus.textContent = `音频处理初始化失败：${err.message}`;
+    } finally {
+      triggerBtn.disabled = false;
+    }
+  }
+
+  // 本地文件入口：本地读取非网络请求，不挂 signal，仅靠 token 丢弃过期结果
+  async function openLoudnessFromFile(file, triggerBtn) {
+    const token = ++loudReqSeq;
+    showLoudLoading(triggerBtn, "正在解码本地音频…");
+    const item = { title: file.name.replace(/\.[^.]+$/, ""), artist: "本地文件" };
+    loudArtist.textContent = item.artist;
+    try {
+      const [processing, encoder] = await loadAudioModules();
+      if (token !== loudReqSeq) return;
+      const buffer = await processing.decodeAudioFile(file);
+      mountLoudness({ item, buffer, processing, encoder, token });
+    } catch (err) {
+      if (token !== loudReqSeq) return;
+      loudStatus.textContent = `本地音频解码失败：${err.message}，请确认格式受浏览器支持`;
     } finally {
       triggerBtn.disabled = false;
     }
@@ -447,6 +484,17 @@
     }
   });
 
+  uploadBtn.addEventListener("click", () => {
+    fileInput.click();
+  });
+
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = ""; // 立即清空，允许重复选择同一个文件
+    if (!file) return;     // 用户在系统选择器取消：no-op
+    openLoudnessFromFile(file, uploadBtn);
+  });
+
   function closeLoudness() {
     loudReqSeq += 1; // 先使在飞的加载旧链 token 失效，避免其回来后写隐藏弹窗或覆盖 loudCtx
     if (loudAbort) {
@@ -456,7 +504,13 @@
     stopPreview();
     loudModal.hidden = true;
     loudCtx = null;
-    extractBtn.focus();
+    // 焦点优先还给本次来源按钮；按钮已不在 DOM 时兜底回提取按钮
+    if (loudTriggerBtn && document.contains(loudTriggerBtn)) {
+      loudTriggerBtn.focus();
+    } else {
+      extractBtn.focus();
+    }
+    loudTriggerBtn = null;
   }
 
   loudModal.addEventListener("click", (event) => {

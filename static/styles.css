@@ -210,6 +210,12 @@ body {
 
 .example-row__hint { color: var(--faint); font-size: 13px; }
 
+.upload-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+
 .chip {
   padding: 5px 13px;
   border-radius: 999px;
