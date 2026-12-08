@@ -46,6 +46,9 @@ test("planAuto 按目标响度求增益，受 +18dB 安全阀与 -12dB 下限约
   // estLufs=-60 -> 期望 +46dB，被 +18dB 封顶
   const capped = planAuto({ estLufs: -60, peakLinear: 0.01 });
   assert.equal(capped.gainDb, 18);
+
+  // estLufs=10 -> 期望 -24dB，被 -12dB 下限托底
+  assert.equal(planAuto({ estLufs: 10, peakLinear: 1 }).gainDb, -12);
 });
 
 test("planAuto 全静音（非有限 wantedDb）回退 0dB，增益 1", () => {
