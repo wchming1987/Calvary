@@ -363,7 +363,7 @@
   async function openLoudnessFromFile(file, triggerBtn) {
     const token = ++loudReqSeq;
     showLoudLoading(triggerBtn, "正在解码本地音频…");
-    const item = { title: file.name.replace(/\.[^.]+$/, ""), artist: "本地文件" };
+    const item = { title: file.name.replace(/\.[^.]+$/, "") || file.name, artist: "本地文件" };
     loudArtist.textContent = item.artist;
     try {
       const [processing, encoder] = await loadAudioModules();
@@ -506,6 +506,7 @@
     loudCtx = null;
     // 焦点优先还给本次来源按钮；按钮已不在 DOM 时兜底回提取按钮
     if (loudTriggerBtn && document.contains(loudTriggerBtn)) {
+      loudTriggerBtn.disabled = false;
       loudTriggerBtn.focus();
     } else {
       extractBtn.focus();
