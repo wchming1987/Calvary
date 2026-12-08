@@ -120,9 +120,8 @@ export function lookaheadMax(series, windowSamples) {
   }
   for (let i = 0; i < n; i++) {
     out[i] = series[deque[0]];
-    // 窗口从 [i, i+win-1] 滑到 [i+1, i+win]：移出左边界、纳入新右边界。
-    // win === n 表示请求窗口已覆盖整段（windowSamples >= n），窗口不再收缩，队首最大值全程保留
-    if (deque[0] === i && win < n) deque.shift();
+    // 窗口从 [i, i+win-1] 滑到 [i+1, i+win]：移出左边界、纳入新右边界
+    if (deque[0] === i) deque.shift();
     const add = i + win;
     if (add < n) {
       while (deque.length && series[deque[deque.length - 1]] <= series[add]) deque.pop();

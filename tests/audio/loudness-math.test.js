@@ -134,7 +134,8 @@ test("lookaheadMax 输出前向窗口最大值，末尾窗口自然收缩", () =
   assert.deepEqual(Array.from(lookaheadMax(series, 2)), [3, 3, 5, 5, 4]);
 });
 
-test("lookaheadMax 窗口大于数组长度时退化为整段最大值", () => {
+test("lookaheadMax 窗口大于数组长度时末尾窗口自然收缩，不冻结全局最大值", () => {
   const series = new Float32Array([2, 7, 3]);
-  assert.deepEqual(Array.from(lookaheadMax(series, 10)), [7, 7, 7]);
+  // 契约 M[n]=max(s[n..min(n+w-1,N-1)])：w=10 → [max(2,7,3), max(7,3), 3]
+  assert.deepEqual(Array.from(lookaheadMax(series, 10)), [7, 7, 3]);
 });
