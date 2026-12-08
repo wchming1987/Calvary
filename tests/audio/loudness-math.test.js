@@ -185,3 +185,24 @@ test("maxGainReductionDb 反映包络最深削减，不触发为 0", () => {
   const limited = new Float32Array([1, 0.5, 1]); // 最深增益 0.5 -> -20log10(0.5)
   assert.ok(Math.abs(maxGainReductionDb(limited) - (-20 * Math.log10(0.5))) < 1e-9);
 });
+
+test("buildLimiterEnvelope 前瞻在峰值到来前提前降增益，恢复段单调回升且不超过 1", () => {
+  const sr = 48000;
+  const lookahead = msToSamples(LIMITER_LOOKAHEAD_MS, sr); // 96
+  const peaks = new Float32Array(4000).fill(0.1);
+  const spike = 2000;
+  peaks[spike] = 2.0; // 中段孤立尖峰
+  const env = buildLimiterEnvelope(peaks, { sampleRate: sr });
+
+  // 尖峰进入前瞻窗口的首个位置 spike-lookahead+1：此处增益应已开始下降，区别于无前瞻的砖墙限幅
+  const firstSee = spike - lookahead + 1;
+  assert.ok(Math.abs(env[firstSee - 1] - 1) < 1e-6); // 尚未看到尖峰，保持透传
+  assert.ok(env[firstSee] < 1);                       // 提前降增益
+  // 尖峰处安全钳保证不越界
+  assert.ok(env[spike] * peaks[spike] <= PEAK_LIMIT + 1e-6);
+  // 尖峰之后恢复段单调非降且始终 ≤1
+  for (let i = spike + 1; i < spike + 200; i++) {
+    assert.ok(env[i] <= 1 + 1e-12);
+    assert.ok(env[i + 1] >= env[i] - 1e-9);
+  }
+});

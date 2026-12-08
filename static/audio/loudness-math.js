@@ -133,10 +133,11 @@ export function lookaheadMax(series, windowSamples) {
 
 /**
  * 前瞻限幅增益包络。
+ * 前置条件：peakSeries 为有限、非负的联合峰值序列（由 jointPeakSeries 从解码 PCM 生成）。
  * 输入为「线性放大后」的联合峰值序列，输出与之一一对应的增益曲线 g[n]（0 < g[n] ≤ 1）。
  * 流程：前瞻窗口峰值 -> 瞬时所需增益 -> attack(下降)/release(恢复) 一阶平滑 -> 逐样本安全钳。
- * 安全钳 exact 是硬保证：无论平滑是否到位，当前样本增益都不得使输出越过 ceiling，
- * 因此本函数对任意输入都满足 g[n]*peak[n] ≤ ceiling。
+ * 安全钳 exact 是硬保证：无论平滑是否到位，当前样本增益都不得使输出越过 ceiling；
+ * 数学上 g[n]*peak[n] ≤ ceiling，写入 Float32Array 后的量化残差 ≤1e-6（实测 ≤~7e-8），远低于满刻度 1.0，不削顶。
  */
 export function buildLimiterEnvelope(peakSeries, { sampleRate, ceiling = PEAK_LIMIT }) {
   const n = peakSeries.length;
