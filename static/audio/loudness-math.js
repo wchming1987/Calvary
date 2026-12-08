@@ -130,3 +130,40 @@ export function lookaheadMax(series, windowSamples) {
   }
   return out;
 }
+
+/**
+ * 前瞻限幅增益包络。
+ * 输入为「线性放大后」的联合峰值序列，输出与之一一对应的增益曲线 g[n]（0 < g[n] ≤ 1）。
+ * 流程：前瞻窗口峰值 -> 瞬时所需增益 -> attack(下降)/release(恢复) 一阶平滑 -> 逐样本安全钳。
+ * 安全钳 exact 是硬保证：无论平滑是否到位，当前样本增益都不得使输出越过 ceiling，
+ * 因此本函数对任意输入都满足 g[n]*peak[n] ≤ ceiling。
+ */
+export function buildLimiterEnvelope(peakSeries, { sampleRate, ceiling = PEAK_LIMIT }) {
+  const n = peakSeries.length;
+  const lookahead = msToSamples(LIMITER_LOOKAHEAD_MS, sampleRate);
+  const attackAlpha = smoothingAlpha(LIMITER_ATTACK_MS, sampleRate);
+  const releaseAlpha = smoothingAlpha(LIMITER_RELEASE_MS, sampleRate);
+  const future = lookaheadMax(peakSeries, lookahead);
+
+  const envelope = new Float32Array(n);
+  let gain = 1;
+  for (let i = 0; i < n; i++) {
+    const need = future[i] > ceiling ? ceiling / future[i] : 1;
+    // 需要压得更低用 attack（快），需要回升用 release（慢）
+    const alpha = need < gain ? attackAlpha : releaseAlpha;
+    gain = need + (gain - need) * alpha;
+    // 硬安全网：当前样本的精确上限，兜住一阶平滑的渐近残差
+    const exact = peakSeries[i] > ceiling ? ceiling / peakSeries[i] : 1;
+    envelope[i] = Math.min(gain, exact);
+  }
+  return envelope;
+}
+
+// 包络最深削减分贝：minGain=1（未触发）时结果为 0
+export function maxGainReductionDb(envelope) {
+  let minGain = 1;
+  for (let i = 0; i < envelope.length; i++) {
+    if (envelope[i] < minGain) minGain = envelope[i];
+  }
+  return minGain < 1 ? -linearToDb(minGain) : 0;
+}

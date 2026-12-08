@@ -7,6 +7,7 @@ import {
   estimateLufs, applyGain, clampGainForPeak,
   msToSamples, smoothingAlpha,
   jointPeakSeries, lookaheadMax,
+  buildLimiterEnvelope, maxGainReductionDb,
 } from "../../static/audio/loudness-math.js";
 
 test("dB 与线性值互逆", () => {
@@ -138,4 +139,49 @@ test("lookaheadMax 窗口大于数组长度时末尾窗口自然收缩，不冻�
   const series = new Float32Array([2, 7, 3]);
   // 契约 M[n]=max(s[n..min(n+w-1,N-1)])：w=10 → [max(2,7,3), max(7,3), 3]
   assert.deepEqual(Array.from(lookaheadMax(series, 10)), [7, 7, 3]);
+});
+
+test("buildLimiterEnvelope 硬保证：限幅后逐样本峰值不超过 ceiling", () => {
+  const sr = 48000;
+  // 峰值 2.0 的大幅超限信号（模拟已线性放大的贴顶素材）
+  const peaks = new Float32Array(sr).fill(2.0);
+  const env = buildLimiterEnvelope(peaks, { sampleRate: sr });
+  for (let i = 0; i < peaks.length; i++) {
+    // Float32 存储量化带来 ≤~7e-8 残差，沿用本文件 1e-6 容差；0.99+1e-6 仍远低于满刻度 1.0，绝不削顶
+    assert.ok(env[i] * peaks[i] <= PEAK_LIMIT + 1e-6, `样本 ${i} 越界`);
+    assert.ok(env[i] <= 1 + 1e-12); // 增益只降不升
+  }
+});
+
+test("buildLimiterEnvelope 透明性：不超限信号包络恒为 1（零染色）", () => {
+  const sr = 44100;
+  const peaks = new Float32Array(2000).fill(0.1); // 远低于 0.99
+  const env = buildLimiterEnvelope(peaks, { sampleRate: sr });
+  for (let i = 0; i < env.length; i++) assert.ok(Math.abs(env[i] - 1) < 1e-6);
+});
+
+test("buildLimiterEnvelope 支持自定义 ceiling 且末尾窗口收缩不越界", () => {
+  const sr = 48000;
+  // 末尾放置一个突增峰值，验证前瞻窗口收缩后安全网仍钳住
+  const peaks = new Float32Array(300).fill(0.2);
+  peaks[299] = 1.5;
+  const env = buildLimiterEnvelope(peaks, { sampleRate: sr, ceiling: 0.9 });
+  for (let i = 0; i < peaks.length; i++) {
+    assert.ok(env[i] * peaks[i] <= 0.9 + 1e-6); // Float32 量化容差
+  }
+});
+
+test("buildLimiterEnvelope 全静音输入安全透传，削减量为 0", () => {
+  const sr = 48000;
+  const peaks = new Float32Array(1000);
+  const env = buildLimiterEnvelope(peaks, { sampleRate: sr });
+  for (let i = 0; i < env.length; i++) assert.equal(env[i], 1);
+  assert.equal(maxGainReductionDb(env), 0);
+});
+
+test("maxGainReductionDb 反映包络最深削减，不触发为 0", () => {
+  const noLimit = new Float32Array([1, 1, 1]);
+  assert.equal(maxGainReductionDb(noLimit), 0);
+  const limited = new Float32Array([1, 0.5, 1]); // 最深增益 0.5 -> -20log10(0.5)
+  assert.ok(Math.abs(maxGainReductionDb(limited) - (-20 * Math.log10(0.5))) < 1e-9);
 });
