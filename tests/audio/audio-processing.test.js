@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  analyzeBuffer, decodeAudioFile, fetchAndDecode, planManual, planAuto, previewWithGain,
+  analyzeBuffer, decodeAudioFile, fetchAndDecode, planManual, planAuto,
+  processBuffer, previewBuffer,
 } from "../../static/audio/audio-processing.js";
-import { CALIB_OFFSET } from "../../static/audio/loudness-math.js";
+import { CALIB_OFFSET, PEAK_LIMIT } from "../../static/audio/loudness-math.js";
 
 function fakeBuffer(channels) {
   return {
@@ -27,28 +28,31 @@ test("analyzeBuffer 输出完整分析结果", () => {
   assert.equal("length" in a, false);
 });
 
-test("planManual 衰减不钳制、放大超限钳制", () => {
+test("planManual 直接返回目标增益，不再做峰值钳制、无 clamped 字段", () => {
   const analysis = analyzeBuffer(fakeBuffer([new Float32Array([1, -1])]));
-  const attenuated = planManual(analysis, -6);
-  assert.equal(attenuated.clamped, false);
-  const boosted = planManual(analysis, 6);
-  assert.equal(boosted.clamped, true);
-  assert.ok(boosted.gainLinear <= 0.99 + 1e-12);
+  const plan = planManual(analysis, 6);
+  assert.equal(plan.gainDb, 6);
+  assert.ok(Math.abs(plan.gainLinear - Math.pow(10, 6 / 20)) < 1e-12);
+  assert.equal("clamped" in plan, false);
 });
 
-test("planAuto 增益方向与削顶钳制", () => {
-  // 峰值 0.5：+6dB（线性约 1.995）后峰值约 0.998 > 0.99，必触发钳制
-  const clampedAnalysis = { estLufs: -20, peakLinear: 0.5 };
-  const clampedPlan = planAuto(clampedAnalysis);
-  assert.equal(clampedPlan.targetLufs, -14);
-  assert.equal(clampedPlan.clamped, true);
-  assert.ok(clampedPlan.gainLinear * 0.5 <= 0.99 + 1e-12);
+test("planAuto 按目标响度求增益，受 +18dB 安全阀与 -12dB 下限约束", () => {
+  // estLufs=-20 -> 期望 +6dB，未触安全阀
+  const normal = planAuto({ estLufs: -20, peakLinear: 0.5 });
+  assert.equal(normal.targetLufs, -14);
+  assert.ok(Math.abs(normal.gainDb - 6) < 1e-9);
+  assert.equal("clamped" in normal, false);
 
-  // 低峰值 0.1：放大后峰值约 0.1995 < 0.99，不钳制，增益换算为 +6dB
-  const safeAnalysis = { estLufs: -20, peakLinear: 0.1 };
-  const safePlan = planAuto(safeAnalysis);
-  assert.equal(safePlan.clamped, false);
-  assert.ok(Math.abs(safePlan.gainDb - 6) < 1e-9);
+  // estLufs=-60 -> 期望 +46dB，被 +18dB 封顶
+  const capped = planAuto({ estLufs: -60, peakLinear: 0.01 });
+  assert.equal(capped.gainDb, 18);
+});
+
+test("planAuto 全静音（非有限 wantedDb）回退 0dB，增益 1", () => {
+  const plan = planAuto({ estLufs: -Infinity, peakLinear: 0 });
+  assert.equal(plan.targetLufs, -14);
+  assert.equal(plan.gainLinear, 1);
+  assert.equal(plan.gainDb, 0);
 });
 
 test("analyzeBuffer 立体声峰值取逐通道最大而非下混峰值，RMS 仍按下混", () => {
@@ -65,27 +69,14 @@ test("analyzeBuffer 立体声峰值取逐通道最大而非下混峰值，RMS �
 });
 
 test("analyzeBuffer 反相信号下混为零但逐通道峰值有效，planAuto 收敛为有限增益", () => {
-  // 等幅反相：下混恒为 0（旧口径 peakLinear=0，钳制失效会放出 Infinity 增益）
   const buf = fakeBuffer([
     new Float32Array([0.8, 0.8, 0.8, 0.8]),
     new Float32Array([-0.8, -0.8, -0.8, -0.8]),
   ]);
   const a = analyzeBuffer(buf);
-  // Float32 量化：0.8 读回为 0.800000011920929，按项目约定用 1e-6 容差
   assert.ok(Math.abs(a.peakLinear - 0.8) < 1e-6);
   const plan = planAuto(a);
-  // 下混 RMS=0 → estLufs=-Infinity，非有限增益防御先回退 0dB；
-  // 关键契约：增益必须有限（旧实现为 Infinity）且放大后不突破削顶上限
   assert.ok(Number.isFinite(plan.gainLinear));
-  assert.ok(plan.gainLinear * 0.8 <= 0.99 + 1e-12);
-});
-
-test("planAuto 全静音输入（非有限 wantedDb）回退 0dB，增益 1 不改变信号", () => {
-  const plan = planAuto({ estLufs: -Infinity, peakLinear: 0 });
-  assert.equal(plan.targetLufs, -14);
-  assert.equal(plan.gainLinear, 1);
-  assert.equal(plan.gainDb, 0);
-  assert.equal(plan.clamped, false);
 });
 
 /* ---------- AudioContext 生命周期（resume 守卫 / onended / abort） ---------- */
@@ -141,35 +132,6 @@ function ensureFakeCtx(initialState = "running") {
   }
   return fakeCtx;
 }
-
-test("previewWithGain 在 suspended 上下文先 resume，running 后不重复 resume", async () => {
-  const ctx = ensureFakeCtx("suspended");
-  ctx.state = "suspended";
-  ctx.resumeCalls = 0;
-  const buf = fakeBuffer([new Float32Array([0.1, 0.2])]);
-
-  await previewWithGain(buf, 1);
-  assert.equal(ctx.resumeCalls, 1);
-  assert.equal(ctx.state, "running");
-
-  // 第二次已是 running：ensureRunningContext 不应再调用 resume
-  await previewWithGain(buf, 1);
-  assert.equal(ctx.resumeCalls, 1);
-});
-
-test("previewWithGain 挂载 onended 回调，handle.stop() 触发且重复 stop 不抛错", async () => {
-  const ctx = ensureFakeCtx();
-  let endedCount = 0;
-  const handle = await previewWithGain(
-    fakeBuffer([new Float32Array(4)]),
-    1,
-    () => { endedCount += 1; }
-  );
-  assert.equal(typeof ctx.lastSource.onended, "function");
-  handle.stop();
-  assert.equal(endedCount, 1);
-  assert.doesNotThrow(() => handle.stop()); // 已停止后再 stop 被 try/catch 吞掉，不向上抛
-});
 
 test("fetchAndDecode 透传 signal，成功响应后走 decodeAudioData", async () => {
   const ctx = ensureFakeCtx();
@@ -243,4 +205,71 @@ test("decodeAudioFile 读取本地 File 的 arrayBuffer 并交给 decodeAudioDat
   } finally {
     ctx.decodeAudioData = originalDecode;
   }
+});
+
+test("processBuffer 两段式限幅：返回 {buffer, maxReductionDb} 且峰值硬受控", () => {
+  const ctx = ensureFakeCtx();
+  // 峰值 0.8（约 -1.94dBFS），请求 +12dB 后必然越界，需限幅压回 0.99
+  const buf = fakeBuffer([new Float32Array(4410).fill(0.8)]);
+  const gain = Math.pow(10, 12 / 20);
+  const { buffer, maxReductionDb } = processBuffer(buf, gain);
+
+  assert.equal(buffer.numberOfChannels, 1);
+  assert.equal(buffer.length, 4410);
+  assert.equal(buffer.sampleRate, 44100);
+  let peak = 0;
+  for (const v of buffer.getChannelData(0)) peak = Math.max(peak, Math.abs(v));
+  assert.ok(peak <= PEAK_LIMIT + 1e-6); // Float32 输出量化容差，仍远低于满刻度 1.0 不削顶
+  assert.ok(maxReductionDb > 0); // 确实触发了限幅
+});
+
+test("processBuffer 透明性：增益 1 且不超限时削减量为 0，输出等同纯放大", () => {
+  ensureFakeCtx();
+  const src = new Float32Array([0.1, -0.2, 0.05, -0.3]);
+  const buf = fakeBuffer([src]);
+  const { buffer, maxReductionDb } = processBuffer(buf, 1);
+  assert.equal(maxReductionDb, 0);
+  const out = buffer.getChannelData(0);
+  for (let i = 0; i < src.length; i++) assert.ok(Math.abs(out[i] - src[i]) < 1e-6);
+});
+
+test("processBuffer 立体声共用一条包络，左右施加相同增益（保像）", () => {
+  ensureFakeCtx();
+  const left = new Float32Array(2000).fill(0.8);
+  const right = new Float32Array(2000).fill(-0.8);
+  const buf = fakeBuffer([left, right]);
+  const { buffer } = processBuffer(buf, Math.pow(10, 12 / 20));
+  const l = buffer.getChannelData(0);
+  const r = buffer.getChannelData(1);
+  for (let i = 0; i < l.length; i++) {
+    // 反相但等幅：比值恒为 -1，证明两通道乘的是同一个 envelope[i]
+    assert.ok(Math.abs(l[i] / r[i] + 1) < 1e-6);
+    assert.ok(Math.abs(l[i]) <= PEAK_LIMIT + 1e-6);
+  }
+});
+
+test("previewBuffer 在 suspended 上下文先 resume，running 后不重复 resume", async () => {
+  const ctx = ensureFakeCtx("suspended");
+  ctx.state = "suspended";
+  ctx.resumeCalls = 0;
+  const buf = fakeBuffer([new Float32Array([0.1, 0.2])]);
+
+  await previewBuffer(buf);
+  assert.equal(ctx.resumeCalls, 1);
+  assert.equal(ctx.state, "running");
+
+  await previewBuffer(buf);
+  assert.equal(ctx.resumeCalls, 1);
+});
+
+test("previewBuffer 直接播放传入 buffer（无 GainNode），onended 与重复 stop 行为正确", async () => {
+  const ctx = ensureFakeCtx();
+  let endedCount = 0;
+  const buf = fakeBuffer([new Float32Array(4)]);
+  const handle = await previewBuffer(buf, () => { endedCount += 1; });
+  assert.equal(typeof ctx.lastSource.onended, "function");
+  assert.equal(ctx.lastSource.buffer, buf); // 烘焙好增益的 buffer 直接挂到 source
+  handle.stop();
+  assert.equal(endedCount, 1);
+  assert.doesNotThrow(() => handle.stop());
 });

@@ -1,9 +1,13 @@
 /* 音频处理编排：解码、分析、增益方案、PCM 处理与试听 */
 import {
-  TARGET_LUFS,
-  applyGain, clampGainForPeak, computePeak, computeRms,
-  dbToLinear, downmixToMono, estimateLufs, linearToDb,
+  TARGET_LUFS, PEAK_LIMIT, MANUAL_GAIN_MIN_DB, MAX_TARGET_GAIN_DB,
+  applyGain, computePeak, computeRms, dbToLinear, downmixToMono,
+  estimateLufs, linearToDb,
+  jointPeakSeries, buildLimiterEnvelope, maxGainReductionDb,
 } from "./loudness-math.js";
+
+// 供 UI 层做「是否会触发限幅」的定性预估，复用同一 ceiling，避免魔法数字
+export { PEAK_LIMIT };
 
 let sharedCtx = null;
 function audioContext() {
@@ -62,43 +66,54 @@ export function analyzeBuffer(audioBuffer) {
   };
 }
 
+// 手动模式：滑杆已把增益约束在 ±12dB，这里只做单位换算，峰值受控交给限幅器
 export function planManual(analysis, gainDb) {
-  const raw = dbToLinear(gainDb);
-  const { gain, clamped } = clampGainForPeak(analysis.peakLinear, raw);
-  return { gainDb: linearToDb(gain), gainLinear: gain, clamped };
+  return { gainDb, gainLinear: dbToLinear(gainDb) };
 }
 
+// 自动模式：向目标响度求增益，静音回退 0dB，并以安全阀上下限封顶，不再按峰值提前钳死
 export function planAuto(analysis) {
   let wantedDb = TARGET_LUFS - analysis.estLufs;
-  // 全静音等输入会使 estLufs=-Infinity、wantedDb 非有限；回退 0dB（增益 1，不改变信号），
-  // 避免 dbToLinear(Infinity)=Infinity 且峰值为 0 时钳制不生效而放出无限增益
   if (!Number.isFinite(wantedDb)) wantedDb = 0;
-  const raw = dbToLinear(wantedDb);
-  const { gain, clamped } = clampGainForPeak(analysis.peakLinear, raw);
-  return { targetLufs: TARGET_LUFS, gainDb: linearToDb(gain), gainLinear: gain, clamped };
+  wantedDb = Math.min(MAX_TARGET_GAIN_DB, Math.max(MANUAL_GAIN_MIN_DB, wantedDb));
+  const gainLinear = dbToLinear(wantedDb);
+  return { targetLufs: TARGET_LUFS, gainDb: wantedDb, gainLinear };
 }
 
-export function processBuffer(audioBuffer, gainLinear) {
+// 两段式：先线性放大，再用联合峰值限幅包络压回 ceiling，返回处理结果与最大削减量
+export function processBuffer(audioBuffer, targetGainLinear) {
   const ctx = audioContext();
-  const out = ctx.createBuffer(
-    audioBuffer.numberOfChannels, audioBuffer.length, audioBuffer.sampleRate
-  );
-  for (let c = 0; c < audioBuffer.numberOfChannels; c++) {
-    out.copyToChannel(applyGain(audioBuffer.getChannelData(c), gainLinear), c);
+  const channels = audioBuffer.numberOfChannels;
+  const length = audioBuffer.length;
+  const sampleRate = audioBuffer.sampleRate;
+
+  const amplified = [];
+  for (let c = 0; c < channels; c++) {
+    amplified.push(applyGain(audioBuffer.getChannelData(c), targetGainLinear));
   }
-  return out;
+
+  const peakSeries = jointPeakSeries(amplified);
+  const envelope = buildLimiterEnvelope(peakSeries, { sampleRate });
+  const maxReductionDb = maxGainReductionDb(envelope);
+
+  const out = ctx.createBuffer(channels, length, sampleRate);
+  for (let c = 0; c < channels; c++) {
+    const src = amplified[c];
+    const limited = new Float32Array(length);
+    for (let i = 0; i < length; i++) limited[i] = src[i] * envelope[i];
+    out.copyToChannel(limited, c);
+  }
+  return { buffer: out, maxReductionDb };
 }
 
+// 直接播放处理后的 AudioBuffer（增益已烘焙进样本），保证试听与导出结果一致。
 // onEnded 在自然播放结束与手动 stop() 时都会触发，调用方需做幂等判断
-export async function previewWithGain(audioBuffer, gainLinear, onEnded) {
+export async function previewBuffer(audioBuffer, onEnded) {
   const ctx = await ensureRunningContext();
   const source = ctx.createBufferSource();
   source.buffer = audioBuffer;
   if (typeof onEnded === "function") source.onended = onEnded;
-  const gainNode = ctx.createGain();
-  gainNode.gain.value = gainLinear;
-  source.connect(gainNode);
-  gainNode.connect(ctx.destination);
+  source.connect(ctx.destination);
   source.start();
   return {
     stop() {
