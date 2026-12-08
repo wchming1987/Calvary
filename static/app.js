@@ -279,7 +279,7 @@
   const uploadBtn = document.getElementById("upload-audio-btn");
   const fileInput = document.getElementById("audio-file-input");
 
-  let loudCtx = null;       // { item, processing, encoder, buffer, analysis, mode, plan, previewHandle }
+  let loudCtx = null;       // { item, processing, encoder, buffer, analysis, mode, plan, processed, previewHandle }
   let loudReqSeq = 0;       // 打开请求代际计数：关闭或再次打开时自增，使在飞的旧异步链 token 失效
   let loudAbort = null;     // 当前响度会话的 fetch 控制器；关闭/被新会话取代时 abort 在飞请求
   let loudTriggerBtn = null; // 记录本次打开弹窗的来源按钮，关闭时归还焦点
@@ -438,9 +438,13 @@
     return ctx.processed;
   }
 
+  // 低于该削减量时 toFixed(1) 只会显示 0.0 且人耳不可闻，仅作「是否升级为量化提示」的显示死区，
+  // 不代表限幅器未触发；落在该死区时保留 refreshPlan 的定性提示语义，不在此刷新文案
+  const MIN_REPORTABLE_REDUCTION_DB = 0.1;
+
   // 处理后用真实削减量把定性提示升级为量化提示；未触发则隐藏
   function reflectLimiterWarning(processed) {
-    if (processed && processed.maxReductionDb > 0.1) {
+    if (processed && processed.maxReductionDb > MIN_REPORTABLE_REDUCTION_DB) {
       loudWarn.hidden = false;
       loudWarn.textContent = `限幅器已介入，峰值增益削减 ${processed.maxReductionDb.toFixed(1)} dB 以防爆音`;
     } else {
