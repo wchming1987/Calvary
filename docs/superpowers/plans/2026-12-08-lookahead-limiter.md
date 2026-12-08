@@ -148,14 +148,19 @@ git commit -m "feat(audio): 新增限幅器时间常数与毫秒/采样率换算
 ```js
 test("jointPeakSeries 取跨通道逐样本最大绝对值，单声道即自身", () => {
   const mono = [new Float32Array([0.2, -0.9, 0.5])];
-  assert.deepEqual(Array.from(jointPeakSeries(mono)), [0.2, 0.9, 0.5]);
+  // Float32 存储量化（如 0.9 读回为 0.8999999761581421），沿用本文件既有约定以容差比较
+  const monoPeaks = Array.from(jointPeakSeries(mono));
+  assert.equal(monoPeaks.length, 3);
+  [0.2, 0.9, 0.5].forEach((v, i) => assert.ok(Math.abs(monoPeaks[i] - v) < 1e-6));
 
   const stereo = [
     new Float32Array([0.8, 0.1, -0.3]),
     new Float32Array([-0.8, 0.6, 0.2]),
   ];
   // 反相首样本：两通道绝对值都 0.8；第二样本取 0.6
-  assert.deepEqual(Array.from(jointPeakSeries(stereo)), [0.8, 0.6, 0.3]);
+  const stereoPeaks = Array.from(jointPeakSeries(stereo));
+  assert.equal(stereoPeaks.length, 3);
+  [0.8, 0.6, 0.3].forEach((v, i) => assert.ok(Math.abs(stereoPeaks[i] - v) < 1e-6));
 });
 
 test("lookaheadMax 输出前向窗口最大值，末尾窗口自然收缩", () => {
@@ -164,9 +169,10 @@ test("lookaheadMax 输出前向窗口最大值，末尾窗口自然收缩", () =
   assert.deepEqual(Array.from(lookaheadMax(series, 2)), [3, 3, 5, 5, 4]);
 });
 
-test("lookaheadMax 窗口大于数组长度时退化为整段最大值", () => {
+test("lookaheadMax 窗口大于数组长度时末尾窗口自然收缩，不冻结全局最大值", () => {
   const series = new Float32Array([2, 7, 3]);
-  assert.deepEqual(Array.from(lookaheadMax(series, 10)), [7, 7, 7]);
+  // 契约 M[n]=max(s[n..min(n+w-1,N-1)])：w=10 → [max(2,7,3), max(7,3), 3]
+  assert.deepEqual(Array.from(lookaheadMax(series, 10)), [7, 7, 3]);
 });
 ```
 
