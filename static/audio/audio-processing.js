@@ -24,12 +24,22 @@ async function ensureRunningContext() {
   return ctx;
 }
 
+// 内部统一解码入口：确保上下文 running 后解码 ArrayBuffer，供网络与本地两条路径复用
+async function decodeArrayBuffer(arrayBuffer) {
+  const ctx = await ensureRunningContext();
+  return ctx.decodeAudioData(arrayBuffer);
+}
+
 export async function fetchAndDecode(url, { signal } = {}) {
   const resp = await fetch(url, { signal });
   if (!resp.ok) throw new Error(`源站响应异常（HTTP ${resp.status}）`);
-  const arrayBuffer = await resp.arrayBuffer();
-  const ctx = await ensureRunningContext();
-  return ctx.decodeAudioData(arrayBuffer);
+  return decodeArrayBuffer(await resp.arrayBuffer());
+}
+
+// 读取本机 File 并在浏览器内解码；本地读取非网络请求，不接收 signal，过期由调用方代际令牌丢弃
+export async function decodeAudioFile(file) {
+  const arrayBuffer = await file.arrayBuffer();
+  return decodeArrayBuffer(arrayBuffer);
 }
 
 export function analyzeBuffer(audioBuffer) {

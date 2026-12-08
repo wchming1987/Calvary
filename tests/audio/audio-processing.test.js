@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  analyzeBuffer, fetchAndDecode, planManual, planAuto, previewWithGain,
+  analyzeBuffer, decodeAudioFile, fetchAndDecode, planManual, planAuto, previewWithGain,
 } from "../../static/audio/audio-processing.js";
 import { CALIB_OFFSET } from "../../static/audio/loudness-math.js";
 
@@ -219,5 +219,28 @@ test("fetchAndDecode 在 signal 已 abort 时抛 AbortError 且不进入解码",
     assert.equal(decodeCalls, 0);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("decodeAudioFile 读取本地 File 的 arrayBuffer 并交给 decodeAudioData 解码", async () => {
+  const ctx = ensureFakeCtx();
+  const decoded = fakeBuffer([new Float32Array([0.7, -0.7])]);
+  ctx.decoded = decoded;
+
+  let decodeArg = null;
+  const originalDecode = ctx.decodeAudioData.bind(ctx);
+  ctx.decodeAudioData = (arg) => {
+    decodeArg = arg;
+    return originalDecode();
+  };
+
+  const sentBuffer = new ArrayBuffer(16);
+  const fakeFile = { arrayBuffer: async () => sentBuffer };
+  try {
+    const result = await decodeAudioFile(fakeFile);
+    assert.equal(result, decoded);          // 返回解码产物
+    assert.equal(decodeArg, sentBuffer);    // arrayBuffer 的结果被送入解码
+  } finally {
+    ctx.decodeAudioData = originalDecode;
   }
 });
