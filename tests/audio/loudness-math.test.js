@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   TARGET_LUFS, PEAK_LIMIT, CALIB_OFFSET, MANUAL_GAIN_MIN_DB, MANUAL_GAIN_MAX_DB,
+  LIMITER_LOOKAHEAD_MS, LIMITER_ATTACK_MS, LIMITER_RELEASE_MS, MAX_TARGET_GAIN_DB,
   linearToDb, dbToLinear, computeRms, computePeak, downmixToMono,
   estimateLufs, applyGain, clampGainForPeak,
+  msToSamples, smoothingAlpha,
 } from "../../static/audio/loudness-math.js";
 
 test("dB 与线性值互逆", () => {
@@ -77,4 +79,33 @@ test("clampGainForPeak 静音（peak=0）不钳制，原样返回增益", () => 
 test("手动增益边界常量", () => {
   assert.equal(MANUAL_GAIN_MIN_DB, -12);
   assert.equal(MANUAL_GAIN_MAX_DB, 12);
+});
+
+test("限幅器时间常量表与自动增益安全阀", () => {
+  assert.equal(LIMITER_LOOKAHEAD_MS, 2);
+  assert.equal(LIMITER_ATTACK_MS, 1);
+  assert.equal(LIMITER_RELEASE_MS, 80);
+  assert.equal(MAX_TARGET_GAIN_DB, 18);
+  // 硬约束：attack 不得慢于 lookahead，否则峰值到来前来不及降增益
+  assert.ok(LIMITER_ATTACK_MS <= LIMITER_LOOKAHEAD_MS);
+});
+
+test("msToSamples 按采样率换算且至少为 1", () => {
+  assert.equal(msToSamples(2, 48000), 96);
+  assert.equal(msToSamples(1, 48000), 48);
+  assert.equal(msToSamples(80, 48000), 3840);
+  assert.equal(msToSamples(2, 44100), 88);   // round(88.2)
+  assert.equal(msToSamples(1, 44100), 44);   // round(44.1)
+  assert.equal(msToSamples(80, 44100), 3528);
+  assert.equal(msToSamples(0, 48000), 1);    // 下限保护
+});
+
+test("smoothingAlpha 落在 (0,1)，attack 系数小于 release 系数（下降更快）", () => {
+  const attack = smoothingAlpha(LIMITER_ATTACK_MS, 48000);
+  const release = smoothingAlpha(LIMITER_RELEASE_MS, 48000);
+  assert.ok(attack > 0 && attack < 1);
+  assert.ok(release > 0 && release < 1);
+  assert.ok(attack < release);
+  // 48kHz / 1ms 理论值 exp(-1/48)
+  assert.ok(Math.abs(attack - Math.exp(-1 / 48)) < 1e-12);
 });

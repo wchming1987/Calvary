@@ -5,6 +5,10 @@ export const CALIB_OFFSET = -0.74;         // 2026-12-06 基于 6 个 ffmpeg 合
 export const PEAK_LIMIT = 0.99;            // 削顶保护线性上限（约 -0.09 dBFS）
 export const MANUAL_GAIN_MIN_DB = -12;
 export const MANUAL_GAIN_MAX_DB = 12;
+export const LIMITER_LOOKAHEAD_MS = 2;    // 前瞻窗口：提前看到峰值的时长
+export const LIMITER_ATTACK_MS = 1;       // 增益下降时间常数（须 ≤ lookahead，保证峰值前降到位）
+export const LIMITER_RELEASE_MS = 80;     // 增益恢复时间常数，放慢以避免呼吸感
+export const MAX_TARGET_GAIN_DB = 18;     // 自动模式目标增益安全阀，防极轻信号被过度放大
 
 export function linearToDb(linear) {
   if (!Number.isFinite(linear) || linear <= 0) return -Infinity;
@@ -68,4 +72,15 @@ export function clampGainForPeak(peakLinear, gainLinear) {
   const maxGain = peakLinear > 0 ? PEAK_LIMIT / peakLinear : gainLinear;
   if (gainLinear <= maxGain) return { gain: gainLinear, clamped: false };
   return { gain: maxGain, clamped: true };
+}
+
+// 毫秒 -> 样本数，至少 1，避免零长度窗口
+export function msToSamples(timeMs, sampleRate) {
+  return Math.max(1, Math.round((timeMs / 1000) * sampleRate));
+}
+
+// 一阶低通平滑系数：时间常数越大 alpha 越接近 1、变化越慢
+export function smoothingAlpha(timeMs, sampleRate) {
+  const samples = (timeMs / 1000) * sampleRate;
+  return Math.exp(-1 / samples);
 }
