@@ -6,6 +6,7 @@ import {
   linearToDb, dbToLinear, computeRms, computePeak, downmixToMono,
   estimateLufs, applyGain, clampGainForPeak,
   msToSamples, smoothingAlpha,
+  jointPeakSeries, lookaheadMax,
 } from "../../static/audio/loudness-math.js";
 
 test("dB 与线性值互逆", () => {
@@ -108,4 +109,32 @@ test("smoothingAlpha 落在 (0,1)，attack 系数小于 release 系数（下降�
   assert.ok(attack < release);
   // 48kHz / 1ms 理论值 exp(-1/48)
   assert.ok(Math.abs(attack - Math.exp(-1 / 48)) < 1e-12);
+});
+
+test("jointPeakSeries 取跨通道逐样本最大绝对值，单声道即自身", () => {
+  const mono = [new Float32Array([0.2, -0.9, 0.5])];
+  // Float32 存储量化（如 0.9 读回为 0.8999999761581421），沿用本文件既有约定以容差比较
+  const monoPeaks = Array.from(jointPeakSeries(mono));
+  assert.equal(monoPeaks.length, 3);
+  [0.2, 0.9, 0.5].forEach((v, i) => assert.ok(Math.abs(monoPeaks[i] - v) < 1e-6));
+
+  const stereo = [
+    new Float32Array([0.8, 0.1, -0.3]),
+    new Float32Array([-0.8, 0.6, 0.2]),
+  ];
+  // 反相首样本：两通道绝对值都 0.8；第二样本取 0.6
+  const stereoPeaks = Array.from(jointPeakSeries(stereo));
+  assert.equal(stereoPeaks.length, 3);
+  [0.8, 0.6, 0.3].forEach((v, i) => assert.ok(Math.abs(stereoPeaks[i] - v) < 1e-6));
+});
+
+test("lookaheadMax 输出前向窗口最大值，末尾窗口自然收缩", () => {
+  const series = new Float32Array([1, 3, 2, 5, 4]);
+  // window=2：M[i]=max(s[i],s[i+1])，末尾 i=4 只剩自身
+  assert.deepEqual(Array.from(lookaheadMax(series, 2)), [3, 3, 5, 5, 4]);
+});
+
+test("lookaheadMax 窗口大于数组长度时退化为整段最大值", () => {
+  const series = new Float32Array([2, 7, 3]);
+  assert.deepEqual(Array.from(lookaheadMax(series, 10)), [7, 7, 7]);
 });

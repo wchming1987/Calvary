@@ -84,3 +84,50 @@ export function smoothingAlpha(timeMs, sampleRate) {
   const samples = (timeMs / 1000) * sampleRate;
   return Math.exp(-1 / samples);
 }
+
+/**
+ * 跨通道联合峰值序列：P[n] = max(|ch0[n]|, |ch1[n]|, …)。
+ * 立体声据此只生成一条增益曲线，避免左右独立限幅造成声像漂移；单声道即该通道绝对值。
+ */
+export function jointPeakSeries(channelDatas) {
+  const length = channelDatas[0].length;
+  const peaks = new Float32Array(length);
+  for (let n = 0; n < length; n++) {
+    let p = 0;
+    for (let c = 0; c < channelDatas.length; c++) {
+      const v = Math.abs(channelDatas[c][n]);
+      if (v > p) p = v;
+    }
+    peaks[n] = p;
+  }
+  return peaks;
+}
+
+/**
+ * 前向滑动窗口最大值 M[n] = max(series[n … min(n+window-1, N-1)])。
+ * 单调双端队列实现 O(N)：队首始终是当前窗口最大值的索引；窗口在数组末尾自动收缩，不越界、不补零。
+ */
+export function lookaheadMax(series, windowSamples) {
+  const n = series.length;
+  const out = new Float32Array(n);
+  const win = Math.min(Math.max(1, windowSamples), n);
+  const deque = [];
+
+  // 初始窗口 [0, win-1] 建队
+  for (let i = 0; i < win; i++) {
+    while (deque.length && series[deque[deque.length - 1]] <= series[i]) deque.pop();
+    deque.push(i);
+  }
+  for (let i = 0; i < n; i++) {
+    out[i] = series[deque[0]];
+    // 窗口从 [i, i+win-1] 滑到 [i+1, i+win]：移出左边界、纳入新右边界。
+    // win === n 表示请求窗口已覆盖整段（windowSamples >= n），窗口不再收缩，队首最大值全程保留
+    if (deque[0] === i && win < n) deque.shift();
+    const add = i + win;
+    if (add < n) {
+      while (deque.length && series[deque[deque.length - 1]] <= series[add]) deque.pop();
+      deque.push(add);
+    }
+  }
+  return out;
+}
