@@ -3,7 +3,7 @@
   "use strict";
 
   // 静态资源缓存版本号：发布改动静态文件时 bump，并与 index.html 中 styles.css/app.js 的 ?v= 保持一致
-  const ASSET_VERSION = "20261208-1";
+  const ASSET_VERSION = "20261208-2";
 
   const form = document.getElementById("extract-form");
   const urlInput = document.getElementById("url-input");
@@ -325,7 +325,7 @@
   function mountLoudness({ item, buffer, processing, encoder, token }) {
     if (token !== loudReqSeq) return;
     const analysis = processing.analyzeBuffer(buffer);
-    loudCtx = { item, processing, encoder, buffer, analysis, mode: "manual", plan: null, previewHandle: null };
+    loudCtx = { item, processing, encoder, buffer, analysis, mode: "manual", plan: null, processed: null, previewHandle: null };
     loudArtist.textContent = item.artist || "";
     loudOrig.textContent = `${analysis.estLufs.toFixed(1)} LUFS*`;
     loudPeak.textContent = fmtDb(analysis.peakDbfs);
@@ -391,9 +391,12 @@
       loudGainVal.textContent = `${Number(loudGain.value).toFixed(1)} dB`;
       loudTarget.textContent = `增益 ${loudCtx.plan.gainDb.toFixed(1)} dB`;
     }
-    if (loudCtx.plan.clamped) {
+    // 方案一变，旧的限幅处理结果即失效，试听/导出时按需重算
+    loudCtx.processed = null;
+    // 定性预估：目标增益后峰值必然越过 ceiling，则限幅器一定会介入
+    if (loudCtx.plan.gainLinear * analysis.peakLinear > processing.PEAK_LIMIT) {
       loudWarn.hidden = false;
-      loudWarn.textContent = "已触发防爆音限制：增益被钳制在峰值 0.99 以内，未完全达到目标响度。";
+      loudWarn.textContent = "该音频峰值贴顶，超出部分将由限幅器自动压制以防爆音";
     } else {
       loudWarn.hidden = true;
     }
@@ -427,15 +430,34 @@
     }
   }
 
+  // 按当前方案惰性计算限幅结果并缓存；模式/滑杆变化会在 refreshPlan 中清空缓存
+  function computeIfNeeded(ctx) {
+    if (!ctx.processed) {
+      ctx.processed = ctx.processing.processBuffer(ctx.buffer, ctx.plan.gainLinear);
+    }
+    return ctx.processed;
+  }
+
+  // 处理后用真实削减量把定性提示升级为量化提示；未触发则隐藏
+  function reflectLimiterWarning(processed) {
+    if (processed && processed.maxReductionDb > 0.1) {
+      loudWarn.hidden = false;
+      loudWarn.textContent = `限幅器已介入，峰值增益削减 ${processed.maxReductionDb.toFixed(1)} dB 以防爆音`;
+    } else {
+      loudWarn.hidden = true;
+    }
+  }
+
   loudPreviewBtn.addEventListener("click", async () => {
     if (!loudCtx) return;
     if (loudCtx.previewHandle) { stopPreview(); return; }
     const token = loudReqSeq;
     try {
-      const handle = await loudCtx.processing.previewWithGain(
-        loudCtx.buffer,
-        loudCtx.plan.gainLinear,
-        // 自然播完与手动 stop() 都会触发 onended：仅当它仍是当前 handle 时才复位，避免过期回调改写状态
+      const processed = computeIfNeeded(loudCtx);
+      reflectLimiterWarning(processed);
+      const handle = await loudCtx.processing.previewBuffer(
+        processed.buffer,
+        // 自然播完与手动 stop() 都会触发 onended：仅当它仍是当前 handle 时才复位
         () => {
           if (loudCtx && loudCtx.previewHandle === handle) {
             loudCtx.previewHandle = null;
@@ -443,7 +465,7 @@
           }
         }
       );
-      // resume/启动的 await 期间弹窗可能被关闭或会话被取代：立即停掉无人接管的播放源并放弃登记
+      // await 期间弹窗可能被关闭或会话被取代：停掉无人接管的播放源并放弃登记
       if (token !== loudReqSeq || !loudCtx || loudCtx.previewHandle) {
         handle.stop();
         return;
@@ -466,8 +488,9 @@
     label.textContent = "编码中…";
     try {
       stopPreview();
-      const processed = ctx.processing.processBuffer(ctx.buffer, ctx.plan.gainLinear);
-      const blob = await ctx.encoder.encodeMp3(processed);
+      const processed = computeIfNeeded(ctx);
+      reflectLimiterWarning(processed);
+      const blob = await ctx.encoder.encodeMp3(processed.buffer);
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = objectUrl;
