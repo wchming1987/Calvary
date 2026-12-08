@@ -60,18 +60,12 @@ export function estimateLufs(rmsLinear) {
 
 /**
  * 仅做线性逐样本缩放，不做限幅；输出幅度可能超过 ±1。
- * 调用方须先用 clampGainForPeak 按峰值钳制增益，避免削顶。
+ * 削顶由后续 buildLimiterEnvelope 生成的限幅包络统一保证（见 audio-processing.processBuffer 两段式管线）。
  */
 export function applyGain(channelData, gainLinear) {
   const out = new Float32Array(channelData.length);
   for (let i = 0; i < channelData.length; i++) out[i] = channelData[i] * gainLinear;
   return out;
-}
-
-export function clampGainForPeak(peakLinear, gainLinear) {
-  const maxGain = peakLinear > 0 ? PEAK_LIMIT / peakLinear : gainLinear;
-  if (gainLinear <= maxGain) return { gain: gainLinear, clamped: false };
-  return { gain: maxGain, clamped: true };
 }
 
 // 毫秒 -> 样本数，至少 1，避免零长度窗口

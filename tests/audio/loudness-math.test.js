@@ -4,7 +4,7 @@ import {
   TARGET_LUFS, PEAK_LIMIT, CALIB_OFFSET, MANUAL_GAIN_MIN_DB, MANUAL_GAIN_MAX_DB,
   LIMITER_LOOKAHEAD_MS, LIMITER_ATTACK_MS, LIMITER_RELEASE_MS, MAX_TARGET_GAIN_DB,
   linearToDb, dbToLinear, computeRms, computePeak, downmixToMono,
-  estimateLufs, applyGain, clampGainForPeak,
+  estimateLufs, applyGain,
   msToSamples, smoothingAlpha,
   jointPeakSeries, lookaheadMax,
   buildLimiterEnvelope, maxGainReductionDb,
@@ -61,21 +61,6 @@ test("applyGain 逐样本缩放且不改原数组", () => {
   // 原数组保持不变（同为 Float32 读回值，可严格相等）
   assert.equal(input[0], new Float32Array([src])[0]);
   assert.equal(input[1], new Float32Array([-0.2])[0]);
-});
-
-test("clampGainForPeak 超限钳制并给标志位", () => {
-  const over = clampGainForPeak(1, 2);
-  assert.ok(over.clamped);
-  assert.ok(Math.abs(over.gain - PEAK_LIMIT) < 1e-12);
-  const safe = clampGainForPeak(0.5, 1);
-  assert.equal(safe.clamped, false);
-  assert.equal(safe.gain, 1);
-});
-
-test("clampGainForPeak 静音（peak=0）不钳制，原样返回增益", () => {
-  const silent = clampGainForPeak(0, 1e9);
-  assert.equal(silent.clamped, false);
-  assert.equal(silent.gain, 1e9);
 });
 
 test("手动增益边界常量", () => {
