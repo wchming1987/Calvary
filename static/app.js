@@ -3,7 +3,7 @@
   "use strict";
 
   // 静态资源缓存版本号：发布改动静态文件时 bump，并与 index.html 中 styles.css/app.js 的 ?v= 保持一致
-  const ASSET_VERSION = "20261209-1";
+  const ASSET_VERSION = "20261209-2";
 
   const form = document.getElementById("extract-form");
   const urlInput = document.getElementById("url-input");
@@ -104,15 +104,19 @@
               <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
               播放
             </button>
-            ${item.media_type === "video" ? "" : `
-            <button class="btn btn--ghost" data-action="loudness" data-id="${escapeHtml(item.id)}">
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7 2v8.2L4.6 7.8 3.5 8.9 8 13.4l4.5-4.5-1.1-1.1L9 10.2V2zM3 14.5h10V16H3z"/></svg>
-              调响度
-            </button>`}
             <button class="btn btn--ghost" data-action="download" data-id="${escapeHtml(item.id)}" ${downloadDisabled} title="${downloadHint}">
               <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 2v8.2L4.6 6.8 3.5 7.9 8 12.4l4.5-4.5-1.1-1.1L9 10.2V2zM3 13.5h10v1.5H3z"/></svg>
               下载
             </button>
+            ${item.media_type === "video" ? "" : `
+            <button class="btn btn--ghost" data-action="loudness" data-id="${escapeHtml(item.id)}">
+              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+                <path fill="currentColor" d="M3 6.2v3.6h2L8.5 12.6V3.4L5 6.2H3z"/>
+                <path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="M9.8 6.7a1.9 1.9 0 0 1 0 2.6"/>
+                <path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="M11 5.4a3.6 3.6 0 0 1 0 5.2"/>
+              </svg>
+              调响度
+            </button>`}
           </div>
         </article>`;
     }).join("");
