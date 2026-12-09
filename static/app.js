@@ -3,7 +3,7 @@
   "use strict";
 
   // 静态资源缓存版本号：发布改动静态文件时 bump，并与 index.html 中 styles.css/app.js 的 ?v= 保持一致
-  const ASSET_VERSION = "20261208-2";
+  const ASSET_VERSION = "20261209-1";
 
   const form = document.getElementById("extract-form");
   const urlInput = document.getElementById("url-input");
@@ -292,14 +292,14 @@
     return `${String(title).replace(/[\\/:*?"<>|]/g, "_")}_loud.mp3`;
   }
 
-  function resetSegmentToManual() {
+  function resetSegmentToAuto() {
     loudModal.querySelectorAll(".loud-seg__btn").forEach((b) => {
       b.classList.remove("is-active");
       b.setAttribute("aria-pressed", "false");
     });
-    const manualBtn = loudModal.querySelector('.loud-seg__btn[data-mode="manual"]');
-    manualBtn.classList.add("is-active");
-    manualBtn.setAttribute("aria-pressed", "true");
+    const autoBtn = loudModal.querySelector('.loud-seg__btn[data-mode="auto"]');
+    autoBtn.classList.add("is-active");
+    autoBtn.setAttribute("aria-pressed", "true");
   }
 
   // 弹窗加载态的统一样板：记录来源按钮、禁用、显示弹窗并移入焦点
@@ -325,7 +325,7 @@
   function mountLoudness({ item, buffer, processing, encoder, token }) {
     if (token !== loudReqSeq) return;
     const analysis = processing.analyzeBuffer(buffer);
-    loudCtx = { item, processing, encoder, buffer, analysis, mode: "manual", plan: null, processed: null, previewHandle: null };
+    loudCtx = { item, processing, encoder, buffer, analysis, mode: "auto", plan: null, processed: null, previewHandle: null };
     loudArtist.textContent = item.artist || "";
     loudOrig.textContent = `${analysis.estLufs.toFixed(1)} LUFS*`;
     loudPeak.textContent = fmtDb(analysis.peakDbfs);
@@ -334,7 +334,7 @@
     loudGain.value = "0";
     loudGainVal.textContent = "0 dB";
     loudWarn.hidden = true;
-    resetSegmentToManual();
+    resetSegmentToAuto();
     refreshPlan();
   }
 
