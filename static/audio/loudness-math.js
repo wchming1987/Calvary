@@ -2,7 +2,9 @@
 
 export const TARGET_LUFS = -14;            // 自动模式目标（LUFS 近似）
 export const CALIB_OFFSET = -0.74;         // 2026-12-06 基于 6 个 ffmpeg 合成信号标定（RMS→BS.1770 近似偏移），真实音乐可重测；详见 docs/development.md
-export const PEAK_LIMIT = 0.99;            // 削顶保护线性上限（约 -0.09 dBFS）
+// 限幅天花板：-1 dBFS，为 MP3 有损编解码的重建过冲预留余量（见 spec 4.2）
+export const PEAK_LIMIT_DB = -1;                      // 天花板分贝值，标定可调
+export const PEAK_LIMIT = dbToLinear(PEAK_LIMIT_DB);  // 线性 ≈ 0.8913
 export const MANUAL_GAIN_MIN_DB = -12;
 export const MANUAL_GAIN_MAX_DB = 12;
 export const LIMITER_LOOKAHEAD_MS = 2;    // 前瞻窗口：提前看到峰值的时长

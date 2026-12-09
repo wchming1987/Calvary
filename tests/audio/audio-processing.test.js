@@ -212,7 +212,7 @@ test("decodeAudioFile 读取本地 File 的 arrayBuffer 并交给 decodeAudioDat
 
 test("processBuffer 两段式限幅：返回 {buffer, maxReductionDb} 且峰值硬受控", () => {
   const ctx = ensureFakeCtx();
-  // 峰值 0.8（约 -1.94dBFS），请求 +12dB 后必然越界，需限幅压回 0.99
+  // 峰值 0.8（约 -1.94dBFS），请求 +12dB 后必然越界，需限幅压回 ceiling(-1 dBFS，≈0.8913)
   const buf = fakeBuffer([new Float32Array(4410).fill(0.8)]);
   const gain = Math.pow(10, 12 / 20);
   const { buffer, maxReductionDb } = processBuffer(buf, gain);
