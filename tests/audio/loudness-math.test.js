@@ -132,7 +132,7 @@ test("buildLimiterEnvelope 硬保证：限幅后逐样本峰值不超过 ceiling
   const peaks = new Float32Array(sr).fill(2.0);
   const env = buildLimiterEnvelope(peaks, { sampleRate: sr });
   for (let i = 0; i < peaks.length; i++) {
-    // Float32 存储量化带来 ≤~7e-8 残差，沿用本文件 1e-6 容差；ceiling(-1 dBFS≈0.8913) 距满刻度 1.0 留有约 1dB 余量，编码前不削顶
+    // Float32 存储量化带来 ≤~7e-8 残差，沿用本文件 1e-6 容差；ceiling(-2 dBFS≈0.7943) 距满刻度 1.0 留有约 2dB 余量，编码前不削顶
     assert.ok(env[i] * peaks[i] <= PEAK_LIMIT + 1e-6, `样本 ${i} 越界`);
     assert.ok(env[i] <= 1 + 1e-12); // 增益只降不升
   }
@@ -140,7 +140,7 @@ test("buildLimiterEnvelope 硬保证：限幅后逐样本峰值不超过 ceiling
 
 test("buildLimiterEnvelope 透明性：不超限信号包络恒为 1（零染色）", () => {
   const sr = 44100;
-  const peaks = new Float32Array(2000).fill(0.1); // 远低于 ceiling(-1 dBFS)
+  const peaks = new Float32Array(2000).fill(0.1); // 远低于 ceiling(-2 dBFS)
   const env = buildLimiterEnvelope(peaks, { sampleRate: sr });
   for (let i = 0; i < env.length; i++) assert.ok(Math.abs(env[i] - 1) < 1e-6);
 });
@@ -192,8 +192,8 @@ test("buildLimiterEnvelope 前瞻在峰值到来前提前降增益，恢复段�
   }
 });
 
-test("ceiling 标定：PEAK_LIMIT_DB=-1 且 PEAK_LIMIT=dbToLinear(-1)≈0.8913", () => {
-  assert.equal(PEAK_LIMIT_DB, -1);
-  assert.ok(Math.abs(PEAK_LIMIT - dbToLinear(-1)) < 1e-6);
-  assert.ok(Math.abs(PEAK_LIMIT - 0.8912509381337456) < 1e-6);
+test("ceiling 标定：PEAK_LIMIT_DB=-2 且 PEAK_LIMIT=dbToLinear(-2)≈0.7943", () => {
+  assert.equal(PEAK_LIMIT_DB, -2);
+  assert.ok(Math.abs(PEAK_LIMIT - dbToLinear(-2)) < 1e-6);
+  assert.ok(Math.abs(PEAK_LIMIT - 0.7943282347242815) < 1e-6);
 });
