@@ -273,13 +273,14 @@
   const loudGain = document.getElementById("loud-gain");
   const loudGainVal = document.getElementById("loud-gain-val");
   const loudWarn = document.getElementById("loud-warn");
+  const loudOriginalBtn = document.getElementById("loud-preview-original");
   const loudPreviewBtn = document.getElementById("loud-preview");
   const loudExportBtn = document.getElementById("loud-export");
   const loudSliderWrap = document.getElementById("loud-slider-wrap");
   const uploadBtn = document.getElementById("upload-audio-btn");
   const fileInput = document.getElementById("audio-file-input");
 
-  let loudCtx = null;       // { item, processing, encoder, buffer, analysis, mode, plan, processed, previewHandle }
+  let loudCtx = null;       // { item, processing, encoder, buffer, analysis, mode, plan, processed, previewHandle, previewBtn }
   let loudReqSeq = 0;       // 打开请求代际计数：关闭或再次打开时自增，使在飞的旧异步链 token 失效
   let loudAbort = null;     // 当前响度会话的 fetch 控制器；关闭/被新会话取代时 abort 在飞请求
   let loudTriggerBtn = null; // 记录本次打开弹窗的来源按钮，关闭时归还焦点
@@ -325,7 +326,7 @@
   function mountLoudness({ item, buffer, processing, encoder, token }) {
     if (token !== loudReqSeq) return;
     const analysis = processing.analyzeBuffer(buffer);
-    loudCtx = { item, processing, encoder, buffer, analysis, mode: "auto", plan: null, processed: null, previewHandle: null };
+    loudCtx = { item, processing, encoder, buffer, analysis, mode: "auto", plan: null, processed: null, previewHandle: null, previewBtn: null };
     loudArtist.textContent = item.artist || "";
     loudOrig.textContent = `${analysis.estLufs.toFixed(1)} LUFS*`;
     loudPeak.textContent = fmtDb(analysis.peakDbfs);
@@ -422,11 +423,22 @@
     refreshPlan();
   });
 
+  // 两个试听按钮各自的默认/播放中文案：播放中按钮提示可再次点击停止
+  function defaultPreviewLabel(btn) {
+    return btn === loudOriginalBtn ? "原音试听" : "效果试听";
+  }
+  function playingPreviewLabel(btn) {
+    return btn === loudOriginalBtn ? "停止原音" : "停止效果";
+  }
+
+  // 互斥单实例：停止当前在播源并复位其按钮文案
   function stopPreview() {
     if (loudCtx && loudCtx.previewHandle) {
       loudCtx.previewHandle.stop();
       loudCtx.previewHandle = null;
-      loudPreviewBtn.textContent = "试听";
+      const btn = loudCtx.previewBtn;
+      if (btn) btn.textContent = defaultPreviewLabel(btn);
+      loudCtx.previewBtn = null;
     }
   }
 
@@ -452,20 +464,26 @@
     }
   }
 
-  loudPreviewBtn.addEventListener("click", async () => {
+  // 通用试听状态机：同一按钮再点=停止；A 在播时点 B=先停 A 再播 B（互斥，绝不叠加）。
+  // resolveBuffer 决定播放源——原音按钮给未增益 buffer，效果按钮给限幅处理后 buffer（WYSIWYG）。
+  async function togglePreview(btn, resolveBuffer) {
     if (!loudCtx) return;
-    if (loudCtx.previewHandle) { stopPreview(); return; }
+    if (loudCtx.previewHandle && loudCtx.previewBtn === btn) {
+      stopPreview();
+      return;
+    }
+    stopPreview();
     const token = loudReqSeq;
     try {
-      const processed = computeIfNeeded(loudCtx);
-      reflectLimiterWarning(processed);
+      const buffer = await resolveBuffer(loudCtx);
       const handle = await loudCtx.processing.previewBuffer(
-        processed.buffer,
+        buffer,
         // 自然播完与手动 stop() 都会触发 onended：仅当它仍是当前 handle 时才复位
         () => {
           if (loudCtx && loudCtx.previewHandle === handle) {
             loudCtx.previewHandle = null;
-            loudPreviewBtn.textContent = "试听";
+            btn.textContent = defaultPreviewLabel(btn);
+            loudCtx.previewBtn = null;
           }
         }
       );
@@ -475,10 +493,25 @@
         return;
       }
       loudCtx.previewHandle = handle;
-      loudPreviewBtn.textContent = "停止试听";
+      loudCtx.previewBtn = btn;
+      btn.textContent = playingPreviewLabel(btn);
     } catch (err) {
       if (token === loudReqSeq) window.alert(`试听启动失败：${err.message}`);
     }
+  }
+
+  // 原音试听：直接播放解码后的原始 AudioBuffer，不经增益/限幅
+  loudOriginalBtn.addEventListener("click", () => {
+    togglePreview(loudOriginalBtn, (ctx) => ctx.buffer);
+  });
+
+  // 效果试听：播放按当前方案限幅处理后的 buffer，与导出 MP3 同一份结果
+  loudPreviewBtn.addEventListener("click", () => {
+    togglePreview(loudPreviewBtn, (ctx) => {
+      const processed = computeIfNeeded(ctx);
+      reflectLimiterWarning(processed);
+      return processed.buffer;
+    });
   });
 
   loudExportBtn.addEventListener("click", async () => {
