@@ -2,7 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在纯函数层新增前瞻峰值限幅器，让峰值贴顶的音频在目标增益放大后仍能获得可闻响度提升，同时硬保证输出峰值 ≤ 0.99、不削顶。
+**Goal:** 在纯函数层新增前瞻峰值限幅器，让峰值贴顶的音频在目标增益放大后仍能获得可闻响度提升，同时硬保证编码前采样峰值 ≤ ceiling（-1 dBFS，≈0.8913），并使导出 MP3 的解码重建峰值 < 1.0、不削顶。
+
+> **⚠️ 2026-12-09 修订（ceiling 下调，优先阅读）：** Task 1–8 已按 ceiling = 0.99 执行完毕；Task 8 端到端实测发现 **MP3 编解码重建过冲**（深度限幅信号解码峰值 1.075~1.116，超过满刻度）。经决策采用「方案一」：ceiling 从 0.99 下调至 **-1 dBFS（`PEAK_LIMIT_DB = -1` → `PEAK_LIMIT = dbToLinear(-1) ≈ 0.8913`）**。本计划历史 Task 1–9 的文字与脚本保留为执行记录，**常量改造、测试更新与双层峰值标定统一由文末新增的 `Task 10` 承接**；凡历史任务中出现的字面 `0.99` / `≤ 0.99 + 1e-6` 断言，一律以 Task 10 的新口径为准。配套 spec 第 4.2、9.3、11 节已同步勘误。
 
 **Architecture:** 两段式处理——先按目标增益线性放大（`applyGain`），再以「联合峰值 → 前瞻滑动窗口最大值 → attack/release 一阶平滑包络 → 逐样本安全钳」生成单一增益曲线压回 ceiling。所有 DSP 为零 DOM、零 Web Audio 依赖的纯函数，可在 Node 直接 TDD；试听与导出共用同一份限幅后 buffer（WYSIWYG）。
 
@@ -874,6 +876,8 @@ if(!(o.rmsDb>s.rmsDb+1))throw new Error("响度未获得可闻提升");
 ```
 Expected: 打印的 `RMS 提升(dB)` 明显为正（贴顶素材在旧方案下天花板仅 +1.91dB，新方案应高于此），脚本无异常退出即同时证明「响度提升 + 峰值 ≤0.99」。随后读取界面 `#loud-warn` 出现量化文案「限幅器已介入，峰值增益削减 … dB」。
 
+> **⚠️ 勘误（2026-12-09）：** 上面 `if(!(o.peak<=0.99+1e-6))` 是 ceiling=0.99 时的旧断言。Task 8 实测该工况下 MP3 解码重建峰值达 1.116（过冲 +1.04dB），证明「编码后峰值 ≤0.99」不成立。ceiling 下调后的**双层断言新版脚本见文末 Task 10 Step 5**，本步脚本仅作历史记录保留，不再作为通过标准。
+
 - [ ] **Step 5: 低峰值透明性回归**
 
 上传 `/tmp/limiter-quiet.wav`，增益设为 +6dB（不触发限幅）后导出，断言 `#loud-warn` 隐藏、处理削减量为 0，证明低峰值素材零染色。
@@ -919,3 +923,77 @@ Expected: `{"status":"ok","success":true}`，HTTP 200。
 - [ ] **Step 6: 线上取证③——资源 200 + 版本号 + SHA-256 逐字节**
 
 对 `/`、`/static/styles.css?v=20261208-2`、`/static/app.js?v=20261208-2`、`/static/audio/loudness-math.js?v=20261208-2`、`/static/audio/audio-processing.js?v=20261208-2`、`/static/audio/mp3-encoder.js?v=20261208-2` 断言 HTTP 200；下载改动文件用 `shasum -a 256` 与本地 HEAD 比对全部 MATCH；grep 线上 index.html 仅含 `v=20261208-2`、无旧号残留。三项取证齐全才宣告成功。
+
+---
+
+## Task 10: ceiling 下调至 -1 dBFS 与 MP3 重建过冲标定（2026-12-09 新增）
+
+**背景：** Task 8 实测确认限幅器能硬保证编码前采样峰值，但深度限幅的陡峭增益边沿经 MP3 有损编解码会产生 +0.7~+1.0 dB 重建过冲，ceiling=0.99 时成品解码峰值 1.075~1.116、越过满刻度。决策采用方案一：ceiling 下调到 -1 dBFS 预留安全余量。详见 spec 4.2 节。
+
+**Files:** `static/audio/loudness-math.js`、`tests/audio/loudness-math.test.js`、`tests/audio/audio-processing.test.js`（注释）。`audio-processing.js`、`app.js` 因仅按名引用 `PEAK_LIMIT`、无需改动；`index.html` 与 `ASSET_VERSION` **保持 `20261208-2` 不 bump**（该版本尚未发布，origin/main 仍在 `20261208-1`，本次改动随 -2 首次发布，无老用户缓存命中问题）。冻结范围与禁改清单同首页。
+
+- [ ] **Step 1: 改常量为 -1 dBFS 具名常量（TDD 红）**
+
+在 `static/audio/loudness-math.js` 顶部，把现有 `export const PEAK_LIMIT = 0.99;` 替换为由分贝常量推导（`dbToLinear` 已在同文件定义，注意常量声明需位于 `dbToLinear` 之后或确认函数提升——`function` 声明可提升，常量初始化时调用安全）：
+
+```js
+// 限幅天花板：-1 dBFS，为 MP3 有损编解码的重建过冲预留余量（见 spec 4.2）
+export const PEAK_LIMIT_DB = -1;                      // 天花板分贝值，标定可调
+export const PEAK_LIMIT = dbToLinear(PEAK_LIMIT_DB);  // 线性 ≈ 0.8913
+```
+
+`buildLimiterEnvelope(peakSeries, { sampleRate, ceiling = PEAK_LIMIT })` 的默认参数保持引用 `PEAK_LIMIT`，值自动跟随，无需改签名。
+
+- [ ] **Step 2: 确认下游引用零改动**
+
+`audio-processing.js`（import 并 re-export `PEAK_LIMIT`）、`app.js`（`processing.PEAK_LIMIT` 定性预估）均按常量名引用，改值后行为自动跟随，本步只读核对、不产生 diff。确认无任何文件残留字面 `0.99` 作为 ceiling（实测数据表/历史注释除外）。
+
+- [ ] **Step 3: 更新测试（转绿 + 新增标定用例）**
+
+1. 在 `tests/audio/loudness-math.test.js` 新增 ceiling 标定用例，锁定数值本身：
+
+```js
+test("ceiling 标定：PEAK_LIMIT_DB=-1 且 PEAK_LIMIT=dbToLinear(-1)≈0.8913", () => {
+  assert.equal(PEAK_LIMIT_DB, -1);
+  assert.ok(Math.abs(PEAK_LIMIT - dbToLinear(-1)) < 1e-6);
+  assert.ok(Math.abs(PEAK_LIMIT - 0.8912509381337456) < 1e-6);
+});
+```
+
+2. 既有硬保证断言（`loudness-math.test.js`、`audio-processing.test.js` 中所有 `<= PEAK_LIMIT + 1e-6`）因常量引用自动跟随，逐一运行确认仍成立；
+3. 同步把测试注释里的字面 `0.99`（如「压回 0.99」「远低于 0.99」「0.99+1e-6」）改写为 `ceiling(-1 dBFS)` / `PEAK_LIMIT` 口径，注释不得再出现把 ceiling 当作 0.99 的描述。
+
+- [ ] **Step 4: 全量单测回归**
+
+Run: `node --test tests/audio/`
+Expected: 全绿，用例数由 43 增至 **44**（新增 1 个 ceiling 标定），0 失败。
+Run: `.venv/bin/python -m pytest -q`
+Expected: 20 passed（后端零改动，确认无连带影响）。
+
+- [ ] **Step 5: 真实链路 E2E 双层峰值标定（不接受纸面带过）**
+
+复用 Task 8 的工况与 `/tmp/limiter-loud.wav`（峰值 0.7943）、flask + Playwright 环境，手动 +12 dB 导出。
+
+① **编码前**（浏览器内，Playwright evaluate 对 `processBuffer` 返回 buffer 测量，IIFE 包裹、不用顶层 await）：断言 `max(|sample|) <= PEAK_LIMIT + 1e-6`（≈0.8913）。
+
+② **编码后**：导出 MP3 转 f32le 后用 Node 测量，断言改为双层：
+
+```bash
+ffmpeg -y -i /tmp/limiter-loud-out.mp3 -ac 1 -f f32le /tmp/out.pcm
+node -e '
+const fs=require("fs");
+const a=new Float32Array(fs.readFileSync("/tmp/out.pcm").buffer);
+let ss=0,peak=0;for(const v of a){ss+=v*v;if(Math.abs(v)>peak)peak=Math.abs(v);}
+const rms=Math.sqrt(ss/a.length);
+console.log("MP3 重建峰值:",peak.toFixed(4),"峰值dB:",(20*Math.log10(peak)).toFixed(2),"RMS dB:",(20*Math.log10(rms)).toFixed(2));
+if(!(peak<1.0))throw new Error("重建峰值越过满刻度，需继续下调 ceiling");
+if(!(peak<=0.99))console.warn("重建峰值<1.0 但未达 ≤0.99 目标，评估是否再降 0.5dB");
+'
+```
+
+Expected: 编码前 ≤0.8913+1e-6；编码后重建峰值**严格 <1.0、目标 ≤0.99**；RMS 较源仍有可闻提升（> +1 dB）。
+**回退标定：** 若重建峰值 ≥1.0，按 spec 4.2 把 `PEAK_LIMIT_DB` 下调 0.5 dB（-1.5→0.8414；-2→0.7943），同步改 Step 3 标定用例的期望值，重跑 Step 1–5，直到重建峰值 ≤0.99，并把最终 dB 值、线性值与实测过冲量回写 spec 4.2 数据表与本节。
+
+- [ ] **Step 6: 精确暂存与原子提交（不 push）**
+
+`git status --short` 核对仅授权文件有 diff；`git add static/audio/loudness-math.js tests/audio/loudness-math.test.js tests/audio/audio-processing.test.js`（若 Step 2 确认下游零改动则不 add 它们），确认无 `.env`/令牌/`__pycache__` 混入后原子提交，信息说明「ceiling 下调至 -1dBFS 应对 MP3 重建过冲」。**不 push、不切分支、不用 -A**，完成后报 commit 哈希与实测测试数，推送与部署仍归 Task 9。
