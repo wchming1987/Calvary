@@ -148,8 +148,8 @@ sequenceDiagram
 
 [static/](../static) 为无构建步骤的原生单页：
 
-- `index.html` 提供输入表单、结果区与播放弹窗；
-- `app.js` 以 IIFE 封装，使用事件委托处理播放与下载，所有动态文本经 `escapeHtml` 转义；
+- `index.html` 提供输入表单、结果区、播放弹窗与响度调节弹窗（分段模式、响度读数、增益滑杆、原音/效果试听与 MP3 导出）；
+- `app.js` 以 IIFE 封装，使用事件委托按 `data-action` 处理播放、下载与调响度，响度试听由互斥单实例状态机管理，所有动态文本经 `escapeHtml` 转义；
 - 严格 CSP 下不使用内联脚本与内联事件，样式动画通过 CSSOM 赋值，符合 [app.py](../app.py) 输出的内容安全策略。
 
 ## 8. 安全设计

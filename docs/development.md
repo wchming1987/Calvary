@@ -64,15 +64,15 @@ make test
 前端 ESM 单测使用 Node 内置测试运行器（`node:test`，无需安装第三方依赖）：
 
 ```bash
-# 前端音频模块测试（共 21 个用例）
+# 前端音频模块测试（共 44 个用例）
 node --test tests/audio/
 ```
 
 覆盖 [static/audio/](../static/audio/) 三个模块：
 
-- [tests/audio/loudness-math.test.js](../tests/audio/loudness-math.test.js)：loudness-math 纯函数（dB/线性互逆、RMS/峰值、单声道下混、LUFS 估算、逐样本增益与削顶钳制、手动增益边界常量）；断言引用 `CALIB_OFFSET` 常量本身或使用差分锚点，标定改值不破坏测试；
-- [tests/audio/audio-processing.test.js](../tests/audio/audio-processing.test.js)：audio-processing 编排（分析结果完整性、手动/自动增益规划、立体声逐通道峰值而非下混峰值、反相/全静音边界回退）；
-- [tests/audio/mp3-encoder.test.js](../tests/audio/mp3-encoder.test.js)：mp3-encoder 的 Float32→Int16 转换（零值、正负满量程、超界饱和钳制、极性、返回类型与长度）。
+- [tests/audio/loudness-math.test.js](../tests/audio/loudness-math.test.js)（21 个）：dB/线性互逆与非法输入守卫、RMS/峰值、等权下混、LUFS 估算（引用 `CALIB_OFFSET` 常量本身，标定改值不破坏测试）、`applyGain`、手动增益边界常量；以及前瞻限幅器纯函数系列——时间常量表与 +18 dB 自动增益安全阀、`msToSamples`、attack/release 平滑系数、`jointPeakSeries` 跨通道联合峰值、`lookaheadMax` 前瞻窗口、`buildLimiterEnvelope`（限幅后峰值不超 ceiling 的硬保证、不超限信号包络恒为 1 的零染色透明性、自定义 ceiling、全静音透传、前瞻提前降增益）、`maxGainReductionDb` 与 ceiling 标定（`PEAK_LIMIT_DB = -2` ≈ 0.7943）；
+- [tests/audio/audio-processing.test.js](../tests/audio/audio-processing.test.js)（14 个）：`analyzeBuffer` 结果完整性、立体声逐通道峰值（而非下混峰值）、反相/全静音边界回退；`planManual`（直接返回目标增益、不再峰值钳制、无 `clamped` 字段）、`planAuto`（+18 dB 安全阀与 -12 dB 下限、静音回退 0 dB）；`fetchAndDecode` 透传 `AbortSignal` 与 abort 短路、`decodeAudioFile` 读取本地 File；`processBuffer` 两段式限幅（峰值硬受控、透明性、立体声共用一条包络保像）；`previewBuffer`（suspended 上下文先 `resume`、直接播放传入 buffer 而无 GainNode、`onended` 与重复 `stop` 幂等）；
+- [tests/audio/mp3-encoder.test.js](../tests/audio/mp3-encoder.test.js)（9 个）：`floatTo16` 转换（零值、正负满量程、超界饱和钳制、极性、返回类型与长度、NaN 显式归零）；`encodeMp3` 在加载 lamejs 之前前置校验声道数、采样率与比特率，非法入参直接抛错而不进入脚本加载。
 
 提交前应保证全量测试通过。涉及提取器或限流的改动，需同步补充对应用例，遵循「先骨架测试、后最小实现」的红绿节奏。
 
@@ -115,8 +115,8 @@ node --test tests/audio/
 
 响度调节完全在浏览器端完成，后端与部署形态零改动。三个 ESM 模块分工如下：
 
-- [loudness-math.js](../static/audio/loudness-math.js)：纯数学层，零 DOM、零 Web Audio 依赖，可在 Node 直接测试。提供 dB/线性互逆、RMS/峰值计算、多通道等权下混、LUFS 估算、逐样本增益与削顶钳制等纯函数；
-- [audio-processing.js](../static/audio/audio-processing.js)：编排层，负责 `fetch` + `decodeAudioData` 解码、响度/峰值分析、手动增益（-12~+12 dB）与 -14 LUFS 自动标准化的增益方案规划、PCM 逐通道处理与本地试听；
+- [loudness-math.js](../static/audio/loudness-math.js)：纯数学层，零 DOM、零 Web Audio 依赖，可在 Node 直接测试。提供 dB/线性互逆、RMS/峰值计算、多通道等权下混、LUFS 估算、逐样本增益，以及前瞻限幅器纯函数（跨通道联合峰值、前瞻窗口最大值、限幅包络构建、最大削减量）与限幅/增益具名常量；
+- [audio-processing.js](../static/audio/audio-processing.js)：编排层，负责 `fetch` + `decodeAudioData` 解码（含本地 File 解码与 `AbortSignal` 透传）、响度/峰值分析、手动增益（-12~+12 dB）与 -14 LUFS 自动标准化的增益方案规划、`processBuffer` 两段式限幅（线性放大 + 前瞻限幅包络）与本地试听播放；
 - [mp3-encoder.js](../static/audio/mp3-encoder.js)：MP3 编码层，负责按需加载 lamejs、Float32→Int16 饱和转换与分帧编码，输出 `audio/mpeg` Blob。
 
 按需动态加载，首屏不承担音频相关体积：
@@ -150,6 +150,16 @@ node --test tests/audio/
 3. 把均值（两位小数）单点替换 [loudness-math.js](../static/audio/loudness-math.js) 的 `CALIB_OFFSET`，不得改动其它行；前端单测引用常量本身或断言差值，对标定免疫。
 
 当前值 `CALIB_OFFSET = -0.74` 来自 2026-12-06 的一次合成信号标定：6 个 10 秒 ffmpeg lavfi 样本（440/1000 Hz 稳态纯音、440+660 Hz 和弦、粉噪、棕噪、2 Hz 颤音），极差 1.72 LU。**局限需明确**：合成信号在峰值因子、频谱包络、立体声相关性上与真实音乐差距明显，且 RMS 口径缺少 BS.1770 的 K 计权与响度门限，1.72 LU 的样本间离散即说明偏移随信号类型变化；该值只是工程近似，取得真实音乐样本后应重测修正。
+
+### 6.4 响度弹窗与卡片交互约定
+
+响度相关 UI 全部位于 [app.js](../static/app.js) 与 [index.html](../static/index.html)，音频处理仍由 `static/audio/` 承担，后端与部署零改动。维护时遵循以下现状约定：
+
+- **媒体卡片操作区**（`renderItems` 模板）按钮顺序固定为 `播放 → 下载 → 调响度`；当 `media_type === "video"` 时不渲染调响度按钮。调响度采用「喇叭 + 两道声波弧」图标，刻意与下载按钮的向下箭头区分。三个按钮的点击统一由 `resultEl` 上的事件委托按 `data-action`（`play` / `download` / `loudness`）分发，因此调整 DOM 顺序不影响事件逻辑；`.media-card__actions` 为 flex 布局，换序只需改模板、无需改 CSS。
+- **默认模式为自动标准化**：响度弹窗分段控件顺序是「自动标准化 → 手动增益」，自动项默认选中。默认值是跨层契约，三处入口必须保持一致——index.html 的 `is-active` / `aria-pressed`、`mountLoudness` 的初始 `mode: "auto"`、重置函数 `resetSegmentToAuto()`；仅手动模式显示增益滑杆（范围 -12~+12 dB，步进 0.5 dB）。
+- **试听区三按钮** `[原音试听][效果试听][导出 MP3]`：原音试听播放解码后未经增益的原始 `buffer`；效果试听播放前瞻限幅处理后的 `buffer`，与导出 MP3 消费同一份处理结果（WYSIWYG），用于直观对比增益前后差异。
+- **互斥单实例状态机**：通用 `togglePreview` 保证同一时刻只有一个试听在响——同一按钮再点＝停止，A 在播时点 B＝先停 A 再播 B，绝不叠加；自然播完、手动停止、关闭弹窗、切换模式、拖动滑杆都走统一的停止与按钮文案复位路径（`loudCtx.previewBtn` 记录在播按钮，按按钮身份复位各自文案）。
+- **缓存版本号纪律**：任何被 `?v=` 缓存的静态模块发生改动，都必须同步 bump [app.js](../static/app.js) 的 `ASSET_VERSION`，并更新 index.html 中 `styles.css` 与 `app.js` 两处引用，否则老用户会命中旧缓存、改动不生效。
 
 ## 7. 提交规范
 

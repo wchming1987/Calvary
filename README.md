@@ -15,7 +15,7 @@
 - 提供在线播放弹窗与下载能力，支持「服务端代理」与「浏览器直连源站」两种下载模式
 - 按客户端 IP 的固定窗口限流，抑制免费额度被滥用
 - 完整的安全基线：下载主机白名单、文件名清洗、安全响应头与严格 CSP、容器非 root 运行
-- 浏览器端响度调节：手动增益（-12~+12 dB）与 -14 LUFS 自动标准化，纯本地 Web Audio 处理、可导出 MP3，后端与部署零改动
+- 浏览器端响度调节：默认 -14 LUFS 自动标准化，亦可手动增益（-12~+12 dB）；提供「原音 / 效果」试听互斥对比与 MP3 导出，纯本地 Web Audio 处理，后端与部署零改动
 - 一套代码适配多种部署形态：Fly.io、VPS（Docker Compose + nginx）、Render、本地容器
 
 ## 技术栈
@@ -90,7 +90,7 @@ make test
 │   ├── utils.py               # 文件名清洗、体积格式化、MIME 推断
 │   └── extractors/            # 站点提取器（抽象基类 + 注册表 + 聆听实现）
 ├── static/                    # 前端单页（index.html / app.js / styles.css）
-├── tests/                     # unittest 单元测试
+├── tests/                     # 后端 unittest 单测；audio/ 为前端 node:test 用例
 └── deploy/                    # 部署脚本与 nginx、环境变量模板
 ```
 
